@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
 import { RoomAssigner } from '@/components/RoomAssigner';
 import { RoomOptimizationButton } from '@/components/RoomOptimizationButton';
+import { PageHeader } from '@/components/PageHeader';
 
 // @next-codemod-ignore
 export const instant = false;
@@ -44,14 +45,11 @@ export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) 
 
   if (!mainSchedule) {
     return (
-      <div className="space-y-4">
-        <h1 className="text-2xl font-bold text-slate-900">Alocação de Salas</h1>
-        <p className="text-sm text-slate-500">
-          Ainda não existe um horário principal. Importa o CSV de horários ou carrega os dados de demonstração.
+      <div>
+        <PageHeader title="Salas" description="Atribui salas às aulas que ainda não têm uma atribuição compatível." />
+        <p className="text-sm text-slate-600">
+          Ainda não existe um horário oficial. <Link href="/importar" className="font-medium text-blue-700 hover:text-blue-900">Importa os dados</Link> para começar.
         </p>
-        <Link href="/importar" className="text-sm text-blue-600 hover:underline">
-          Ir para Transformação &amp; Estado da BD
-        </Link>
       </div>
     );
   }
@@ -66,16 +64,12 @@ export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) 
   };
 
   const [
-    totalLessons,
-    allocatedCount,
     pendingCount,
     noRoomRequiredCount,
     rooms,
     occupiedLessons,
     candidateTotal,
   ] = await Promise.all([
-    prisma.lesson.count({ where: { scheduleId: mainSchedule.id } }),
-    prisma.lesson.count({ where: { scheduleId: mainSchedule.id, roomId: { not: null } } }),
     prisma.lesson.count({ where: { scheduleId: mainSchedule.id, requiresRoom: true, roomId: null } }),
     prisma.lesson.count({ where: { scheduleId: mainSchedule.id, requiresRoom: false } }),
     prisma.room.findMany({
@@ -191,62 +185,27 @@ export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) 
       if (a.id === lesson.roomId) return -1;
       if (b.id === lesson.roomId) return 1;
       return b.score - a.score || a.capacity - b.capacity;
-    }).slice(0, 8);
+    }).slice(0, 5);
   };
 
   return (
     <div className="space-y-8">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Alocação de Salas</h1>
-          <p className="text-slate-500 text-sm mt-1">
-            Requisito 4 — Sugestões com base na disponibilidade, lotação, tipo e equipamento
-          </p>
-          <p className="text-xs text-slate-400 mt-1">Horário avaliado: {mainSchedule.name}</p>
-        </div>
-        <div className="flex flex-col items-end gap-2">
-          <RoomOptimizationButton />
-          <Link href="/" className="text-sm text-blue-600 hover:underline">&larr; Voltar ao Início</Link>
-        </div>
-      </div>
+      <PageHeader
+        title="Salas"
+        description="Atribui salas às aulas que ainda não têm uma atribuição compatível."
+        action={<RoomOptimizationButton />}
+      />
 
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs uppercase font-medium text-slate-500">Aulas</div>
-          <div className="text-2xl font-bold text-slate-900 mt-1">{totalLessons.toLocaleString('pt-PT')}</div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs uppercase font-medium text-slate-500">Salas</div>
-          <div className="text-2xl font-bold text-slate-900 mt-1">{rooms.length.toLocaleString('pt-PT')}</div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs uppercase font-medium text-slate-500">Com sala</div>
-          <div className="text-2xl font-bold text-emerald-700 mt-1">{allocatedCount.toLocaleString('pt-PT')}</div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs uppercase font-medium text-slate-500">Por alocar</div>
-          <div className="text-2xl font-bold text-amber-700 mt-1">{pendingCount.toLocaleString('pt-PT')}</div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <div className="text-xs uppercase font-medium text-slate-500">Sem necessidade</div>
-          <div className="text-2xl font-bold text-slate-700 mt-1">{noRoomRequiredCount.toLocaleString('pt-PT')}</div>
-        </div>
+      <div className="mb-5 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+        <p><span className="font-semibold tabular-nums text-slate-950">{candidateTotal.toLocaleString('pt-PT')}</span> <span className="text-slate-500">aulas a rever</span></p>
+        <p><span className="font-semibold tabular-nums text-slate-950">{rooms.length.toLocaleString('pt-PT')}</span> <span className="text-slate-500">salas disponíveis no catálogo</span></p>
+        <p><span className="font-semibold tabular-nums text-slate-950">{noRoomRequiredCount.toLocaleString('pt-PT')}</span> <span className="text-slate-500">aulas sem necessidade de sala</span></p>
       </div>
 
       <section className="space-y-3">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900">
-              Aulas que precisam de atenção ({candidateTotal.toLocaleString('pt-PT')})
-            </h2>
-            <p className="text-xs text-slate-500 mt-1">
-              Mostram-se as aulas sem sala ou com uma alocação incompatível. As atribuições atuais
-              das restantes aulas continuam a ser consideradas pelo otimizador global.
-            </p>
-          </div>
-          <p className="text-xs text-slate-500">
-            Página {page} de {pageCount}
-          </p>
+        <div className="mb-3 flex items-end justify-between gap-3">
+          <h2 className="text-base font-semibold text-slate-950">Aulas a rever</h2>
+          <p className="text-xs text-slate-500">Página {page} de {pageCount}</p>
         </div>
 
         {lessons.length === 0 ? (
@@ -254,7 +213,7 @@ export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) 
             Não existem aulas por alocar nem alocações incompatíveis com os requisitos definidos.
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-2">
             {lessons.map((lesson) => {
               const requiredRoomTypes = getRequiredRoomTypes(lesson);
               const requiredFeatures = getRequiredFeatures(lesson);
@@ -281,10 +240,9 @@ export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) 
               return (
                 <article
                   key={lesson.id}
-                  className="bg-white border border-slate-200 rounded-lg p-4 space-y-3"
+                  className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 md:grid-cols-[minmax(0,1fr)_minmax(280px,360px)] md:items-center"
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
+                  <div className="min-w-0">
                       <h3 className="font-semibold text-slate-900">
                         {lesson.shift.course.acronym} — {lesson.shift.name}
                       </h3>
@@ -298,9 +256,7 @@ export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) 
                         {lesson.endTime.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}
                       </p>
                       {lesson.roomRequest && (
-                        <p className="text-xs text-slate-600 mt-1">
-                          Requisito original: {lesson.roomRequest}
-                        </p>
+                        <p className="mt-1 text-xs text-slate-500">Pedido: {lesson.roomRequest}</p>
                       )}
                       {hasUnmappedRoomRequirement && (
                         <p className="mt-2 max-w-xl rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
@@ -308,36 +264,17 @@ export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) 
                           diferente até o requisito ser revisto; a sala atualmente registada é preservada.
                         </p>
                       )}
-                      {requiredFeatures.length > 0 && (
-                        <p className="text-xs text-slate-500 mt-1">
-                          Características obrigatórias: {requiredFeatures.join(', ')}
-                        </p>
-                      )}
-                      {requiredRoomTypes.length > 0 && (
-                        <p className="text-xs text-slate-500 mt-1">
-                          Tipo(s) aceite(s): {requiredRoomTypes.join(' ou ')}
-                        </p>
-                      )}
-                    </div>
-                    <div className="text-right text-xs">
-                      {lesson.room ? (
-                        <div className="font-semibold text-slate-800">
-                          Sala atual: {lesson.room.name}
-                          <div className="font-normal text-slate-500 mt-1">
-                            {isCapacityOk ? 'Lotação suficiente' : 'Lotação insuficiente'}
-                            {' · '}
-                            {isTypeOk ? 'Tipo adequado' : 'Tipo diferente'}
+                      {(requiredFeatures.length > 0 || requiredRoomTypes.length > 0) && (
+                        <details className="mt-2 text-xs text-slate-500">
+                          <summary className="cursor-pointer font-medium hover:text-slate-800">Ver requisitos da sala</summary>
+                          <div className="mt-1 space-y-1">
+                            {requiredRoomTypes.length > 0 && <p>Tipo: {requiredRoomTypes.join(' ou ')}</p>}
+                            {requiredFeatures.length > 0 && <p>Características: {requiredFeatures.join(', ')}</p>}
                           </div>
-                        </div>
-                      ) : (
-                        <span className="font-semibold text-amber-700">Sem sala atribuída</span>
+                        </details>
                       )}
                     </div>
-                  </div>
-                  <div className="border-t border-slate-100 pt-3">
-                    <p className="text-xs font-semibold text-slate-700 mb-2">
-                      {hasUnmappedRoomRequirement ? 'Sala atualmente registada' : 'Melhores salas candidatas'}
-                    </p>
+                  <div className="border-t border-slate-100 pt-3 md:border-l md:border-t-0 md:pl-4 md:pt-0">
                     <RoomAssigner
                       lessonId={lesson.id}
                       currentRoomId={lesson.roomId}
