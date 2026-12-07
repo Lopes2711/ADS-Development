@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
+import { PageHeader } from '@/components/PageHeader';
 
 // @next-codemod-ignore
 export const instant = false;
@@ -10,119 +11,133 @@ export default async function HomePage() {
     orderBy: { createdAt: 'asc' },
   });
 
-  const [lessonsCount, coursesCount, roomsCount, violationsCount, violations] = await Promise.all([
+  const [lessonsCount, coursesCount, roomsCount, violationGroups] = await Promise.all([
     mainSchedule
       ? prisma.lesson.count({ where: { scheduleId: mainSchedule.id } })
       : Promise.resolve(0),
     prisma.course.count(),
     prisma.room.count(),
     mainSchedule
-      ? prisma.violation.count({ where: { scheduleId: mainSchedule.id } })
-      : Promise.resolve(0),
-    mainSchedule
-      ? prisma.violation.findMany({
+      ? prisma.violation.groupBy({
+          by: ['severity'],
           where: { scheduleId: mainSchedule.id },
-          include: {
-            lesson: {
-              include: {
-                shift: { include: { course: true } },
-                room: true,
-                professor: true,
-              },
-            },
-          },
-          orderBy: { severity: 'asc' },
-          take: 10,
+          _count: { _all: true },
         })
       : Promise.resolve([]),
   ]);
 
+  const errors = violationGroups.find((group) => group.severity === 'ERRO')?._count._all ?? 0;
+  const warnings = violationGroups.find((group) => group.severity === 'AVISO')?._count._all ?? 0;
+  const totalProblems = errors + warnings;
+
   return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Gestão de Horários ISCTE</h1>
-        <p className="text-slate-500 mt-1">Projeto 1 — Arquitetura e Desenho de Software</p>
-        {mainSchedule && (
-          <p className="text-xs text-slate-400 mt-1">Horário oficial: {mainSchedule.name}</p>
-        )}
-      </div>
+    <div>
+      <PageHeader
+        title="Resumo"
+        description="Acompanha o horário, identifica problemas e gere alterações sem modificar o horário oficial."
+        action={
+          <Link
+            href="/importar"
+            className="inline-flex items-center rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Importar horário
+          </Link>
+        }
+      />
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="bg-white p-4 rounded-lg border border-slate-200">
-          <div className="text-xs uppercase font-medium text-slate-500">Aulas no horário oficial</div>
-          <div className="text-2xl font-bold text-slate-900 mt-1">{lessonsCount}</div>
-        </div>
-        <div className="bg-white p-4 rounded-lg border border-slate-200">
-          <div className="text-xs uppercase font-medium text-slate-500">UCs (Cursos)</div>
-          <div className="text-2xl font-bold text-slate-900 mt-1">{coursesCount}</div>
-        </div>
-        <div className="bg-white p-4 rounded-lg border border-slate-200">
-          <div className="text-xs uppercase font-medium text-slate-500">Salas</div>
-          <div className="text-2xl font-bold text-slate-900 mt-1">{roomsCount}</div>
-        </div>
-        <div className="bg-white p-4 rounded-lg border border-slate-200">
-          <div className="text-xs uppercase font-medium text-slate-500">Violações no horário oficial</div>
-          <div className="text-2xl font-bold text-rose-600 mt-1">{violationsCount.toLocaleString('pt-PT')}</div>
-        </div>
-      </div>
+      {!mainSchedule ? (
+        <section className="rounded-xl border border-slate-200 bg-white p-6">
+          <h2 className="text-base font-semibold text-slate-950">Ainda não existe um horário</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            Importa o ficheiro do horário e o catálogo de salas para começares.
+          </p>
+          <Link
+            href="/importar"
+            className="mt-4 inline-flex rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700"
+          >
+            Importar dados
+          </Link>
+        </section>
+      ) : (
+        <div className="space-y-5">
+          <section className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Horário oficial</p>
+              <h2 className="mt-1 text-lg font-semibold text-slate-950">{mainSchedule.name}</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                {coursesCount.toLocaleString('pt-PT')} unidades curriculares
+              </p>
+            </div>
+            <Link href="/horarios" className="text-sm font-medium text-blue-700 hover:text-blue-900">
+              Consultar horário <span aria-hidden="true">→</span>
+            </Link>
+          </section>
 
-      <div className="space-y-3">
-        <h2 className="text-lg font-semibold text-slate-900">Módulos</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Link href="/horarios" className="p-4 bg-white border border-slate-200 rounded-lg hover:border-blue-500 hover:shadow-sm transition">
-            <div className="font-semibold text-slate-900">📅 Horários &amp; Aulas</div>
-            <div className="text-sm text-slate-500 mt-1">Consultar aulas, horários e docentes do horário oficial.</div>
-          </Link>
-          <Link href="/regras" className="p-4 bg-white border border-slate-200 rounded-lg hover:border-blue-500 hover:shadow-sm transition">
-            <div className="font-semibold text-slate-900">⚖️ Regras &amp; Violações (Req. 2)</div>
-            <div className="text-sm text-slate-500 mt-1">Configurar regras e consultar violações do horário e dos cenários.</div>
-          </Link>
-          <Link href="/alocacao" className="p-4 bg-white border border-slate-200 rounded-lg hover:border-blue-500 hover:shadow-sm transition">
-            <div className="font-semibold text-slate-900">🏫 Alocação de Salas (Req. 4)</div>
-            <div className="text-sm text-slate-500 mt-1">Comparar salas disponíveis, capacidade, tipo e equipamentos.</div>
-          </Link>
-          <Link href="/mudancas" className="p-4 bg-white border border-slate-200 rounded-lg hover:border-blue-500 hover:shadow-sm transition">
-            <div className="font-semibold text-slate-900">⚡ Mudanças Ad-hoc (Req. 8)</div>
-            <div className="text-sm text-slate-500 mt-1">Criar cenários de desdobramento e alteração de docentes.</div>
-          </Link>
-        </div>
-      </div>
+          <section aria-label="Indicadores do horário" className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="text-sm text-slate-500">Aulas</p>
+              <p className="mt-1 text-2xl font-semibold tabular-nums text-slate-950">
+                {lessonsCount.toLocaleString('pt-PT')}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="text-sm text-slate-500">Salas no catálogo</p>
+              <p className="mt-1 text-2xl font-semibold tabular-nums text-slate-950">
+                {roomsCount.toLocaleString('pt-PT')}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="text-sm text-slate-500">Problemas detetados</p>
+              <p className="mt-1 text-2xl font-semibold tabular-nums text-slate-950">
+                {totalProblems.toLocaleString('pt-PT')}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                {errors.toLocaleString('pt-PT')} erros · {warnings.toLocaleString('pt-PT')} avisos
+              </p>
+            </div>
+          </section>
 
-      <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="font-semibold text-slate-900">Últimas violações do Horário Oficial ({violationsCount.toLocaleString('pt-PT')})</h2>
-          <Link href="/regras" className="text-xs text-blue-600 hover:underline">Ver todas &rarr;</Link>
+          <section className="grid gap-4 lg:grid-cols-2">
+            <div className="rounded-xl border border-slate-200 bg-white p-5">
+              <h2 className="font-semibold text-slate-950">O que precisa de atenção</h2>
+              {totalProblems === 0 ? (
+                <p className="mt-2 text-sm text-slate-600">Não foram detetados problemas no horário oficial.</p>
+              ) : (
+                <>
+                  <p className="mt-2 text-sm text-slate-600">
+                    Existem problemas que podem afetar a distribuição de aulas e salas.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                    <span className="rounded-md bg-rose-50 px-2.5 py-1.5 font-medium text-rose-800">
+                      {errors.toLocaleString('pt-PT')} erros
+                    </span>
+                    <span className="rounded-md bg-amber-50 px-2.5 py-1.5 font-medium text-amber-800">
+                      {warnings.toLocaleString('pt-PT')} avisos
+                    </span>
+                  </div>
+                </>
+              )}
+              <Link href="/regras" className="mt-4 inline-flex text-sm font-medium text-blue-700 hover:text-blue-900">
+                Consultar problemas <span aria-hidden="true" className="ml-1">→</span>
+              </Link>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-5">
+              <h2 className="font-semibold text-slate-950">Ações principais</h2>
+              <div className="mt-3 divide-y divide-slate-100">
+                <Link href="/alocacao" className="flex items-center justify-between py-3 text-sm hover:text-blue-700">
+                  <span><span className="font-medium text-slate-900">Atribuir salas</span><span className="mt-0.5 block text-xs text-slate-500">Ver aulas sem sala ou com incompatibilidades</span></span>
+                  <span aria-hidden="true" className="text-slate-400">→</span>
+                </Link>
+                <Link href="/mudancas" className="flex items-center justify-between py-3 text-sm hover:text-blue-700">
+                  <span><span className="font-medium text-slate-900">Simular alterações</span><span className="mt-0.5 block text-xs text-slate-500">Testar mudanças sem alterar o horário oficial</span></span>
+                  <span aria-hidden="true" className="text-slate-400">→</span>
+                </Link>
+              </div>
+            </div>
+          </section>
         </div>
-        {violationsCount === 0 ? (
-          <p className="text-sm text-slate-500">{mainSchedule ? 'Nenhuma violação detetada no horário oficial.' : 'Ainda não existe um horário oficial. Carrega os dados de demonstração para começar.'}</p>
-        ) : (
-          <>
-          <ul className="divide-y divide-slate-100 text-sm">
-            {violations.map((violation) => (
-              <li key={violation.id} className="py-2.5 flex items-start justify-between gap-3">
-                <div>
-                  <span className={'inline-block text-xs font-bold px-2 py-0.5 rounded mr-2 ' +
-                    (violation.severity === 'ERRO' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800')}>
-                    {violation.severity}
-                  </span>
-                  <span className="font-medium text-slate-800">
-                    {violation.lesson.shift.course.acronym} ({violation.lesson.shift.name})
-                  </span>
-                  <p className="text-xs text-slate-600 mt-0.5">{violation.description}</p>
-                </div>
-                {violation.ruleCode && <span className="text-[11px] font-mono text-slate-400 shrink-0">{violation.ruleCode}</span>}
-              </li>
-            ))}
-          </ul>
-          {violationsCount > violations.length && (
-            <p className="text-xs text-slate-500">
-              A mostrar {violations.length} das {violationsCount.toLocaleString('pt-PT')} violações.{' '}
-              <Link href="/regras" className="text-blue-600 hover:underline">Ver todas</Link>
-            </p>
-          )}
-          </>
-        )}
-      </div>
+      )}
     </div>
   );
 }
