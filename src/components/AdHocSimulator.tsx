@@ -229,7 +229,7 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
       </div>
 
       {activeTab === 'split' && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="max-w-2xl">
           <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
             <div>
               <h3 className="text-base font-semibold text-slate-950">Escolher turno</h3>
