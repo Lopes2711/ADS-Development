@@ -264,6 +264,7 @@ export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) 
                     </div>
                   <div className="border-t border-slate-100 pt-3 md:border-l md:border-t-0 md:pl-4 md:pt-0">
                     <RoomAssigner
+                      key={lesson.id + ':' + (lesson.roomId ?? 'none')}
                       lessonId={lesson.id}
                       currentRoomId={lesson.roomId}
                       candidateRooms={candidates}
