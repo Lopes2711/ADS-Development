@@ -655,24 +655,27 @@ async function main(): Promise<void> {
       select: { id: true },
     });
 
-    const data = {
+    const scalarData = {
       building: room.building,
       capacity: room.capacity,
       examCapacity: room.examCapacity,
       type: room.type,
-      features: { set: featureConnections },
     };
 
     if (existing) {
       await prisma.room.update({
         where: { id: existing.id },
-        data,
+        data: {
+          ...scalarData,
+          features: { set: featureConnections },
+        },
       });
     } else {
       await prisma.room.create({
         data: {
           name: room.name,
-          ...data,
+          ...scalarData,
+          features: { connect: featureConnections },
         },
       });
     }
