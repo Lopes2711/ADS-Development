@@ -350,3 +350,75 @@ def test_shift_time_solver_rejects_slots_outside_daily_boundaries():
 
     assert result.status == "INFEASIBLE"
     assert result.delta_minutes is None
+
+
+def test_shift_time_solver_respects_student_class_conflicts():
+    request = ShiftTimeSolveRequest(
+        movable_lessons=[
+            TimedLessonInput(
+                id="target",
+                date_key="2026-12-07",
+                start_time=1796634000000,
+                end_time=1796641200000,
+                shift_id="target",
+                class_names=["MEI1"],
+            )
+        ],
+        fixed_lessons=[
+            TimedLessonInput(
+                id="fixed",
+                date_key="2026-12-07",
+                start_time=1796634000000,
+                end_time=1796641200000,
+                shift_id="other",
+                class_names=["MEI1"],
+            )
+        ],
+        min_delta_minutes=0,
+        max_delta_minutes=120,
+        step_minutes=15,
+    )
+
+    result = solve_shift_time(request)
+
+    assert result.status == "OPTIMAL"
+    assert result.delta_minutes == 120
+
+
+def test_sibling_split_groups_can_run_in_parallel_when_resources_differ():
+    request = ShiftTimeSolveRequest(
+        movable_lessons=[
+            TimedLessonInput(
+                id="group-b",
+                date_key="2026-12-07",
+                start_time=1796634000000,
+                end_time=1796641200000,
+                shift_id="shift-b",
+                professor_id="prof-b",
+                room_id="room-b",
+                class_names=["MEI1"],
+                parent_shift_id="original-shift",
+            )
+        ],
+        fixed_lessons=[
+            TimedLessonInput(
+                id="group-a",
+                date_key="2026-12-07",
+                start_time=1796634000000,
+                end_time=1796641200000,
+                shift_id="shift-a",
+                professor_id="prof-a",
+                room_id="room-a",
+                class_names=["MEI1"],
+                parent_shift_id="original-shift",
+            )
+        ],
+        min_delta_minutes=0,
+        max_delta_minutes=0,
+        step_minutes=15,
+    )
+
+    result = solve_shift_time(request)
+
+    assert result.status == "OPTIMAL"
+    assert result.delta_minutes == 0
