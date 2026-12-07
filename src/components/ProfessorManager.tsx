@@ -4,7 +4,7 @@ import { useMemo, useState, useTransition, type FormEvent } from 'react';
 import {
   assignProfessorToShiftAction,
   createProfessorAction,
-} from '@/app/actions';
+} from '@/app/actions/professors';
 
 interface ProfessorOption {
   id: string;
