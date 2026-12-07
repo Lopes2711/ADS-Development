@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
 import { AdHocSimulator } from '@/components/AdHocSimulator';
+import { ScenarioRepairButton } from '@/components/ScenarioRepairButton';
+import { RoomOptimizationButton } from '@/components/RoomOptimizationButton';
 
 // @next-codemod-ignore
 export const instant = false;
@@ -55,6 +57,33 @@ export default async function MudancasPage() {
       _count: { _all: true },
     }),
   ]);
+
+  const scenarioIds = scenarios.map((scenario) => scenario.id);
+  const splitGroupShifts = scenarioIds.length > 0
+    ? await prisma.shift.findMany({
+        where: {
+          parentShiftId: { not: null },
+          name: { endsWith: '-B' },
+          lessons: { some: { scheduleId: { in: scenarioIds } } },
+        },
+        include: {
+          lessons: {
+            where: { scheduleId: { in: scenarioIds } },
+            select: { scheduleId: true },
+          },
+        },
+        orderBy: { name: 'asc' },
+      })
+    : [];
+
+  const splitTargetsByScenario = new Map<string, { id: string; name: string }[]>();
+  for (const shift of splitGroupShifts) {
+    for (const lesson of shift.lessons) {
+      const current = splitTargetsByScenario.get(lesson.scheduleId) ?? [];
+      current.push({ id: shift.id, name: shift.name });
+      splitTargetsByScenario.set(lesson.scheduleId, current);
+    }
+  }
 
   const violationCounts = new Map<string, { errors: number; warnings: number }>();
   for (const group of violationGroups) {
@@ -154,6 +183,26 @@ export default async function MudancasPage() {
                       </span>
                     </div>
                   </div>
+                  {scenario.scenarioType === 'SPLIT_SHIFT' && (
+                    <div className="border-t border-slate-100 pt-3 space-y-3">
+                      <div>
+                        <p className="text-xs font-semibold text-slate-700">Resolver o desdobramento</p>
+                        <p className="text-xs text-slate-500 mt-1">
+                          O solver procura o menor desfasamento comum para todas as aulas do grupo B,
+                          respeitando conflitos e limites diários. Depois tenta atribuir salas ao cenário.
+                        </p>
+                      </div>
+                      {(splitTargetsByScenario.get(scenario.id) ?? []).map((target) => (
+                        <ScenarioRepairButton
+                          key={target.id}
+                          scheduleId={scenario.id}
+                          shiftId={target.id}
+                          shiftName={target.name}
+                        />
+                      ))}
+                      <RoomOptimizationButton scheduleId={scenario.id} />
+                    </div>
+                  )}
                   {scenario._count.violations === 0 ? (
                     <p className="text-sm text-emerald-700">Não foram detetadas violações neste cenário.</p>
                   ) : (
