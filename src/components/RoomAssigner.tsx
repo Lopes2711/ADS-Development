@@ -1,6 +1,6 @@
 'use client';
 
-import { useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import { allocateRoomAction } from '@/app/actions';
 
 interface CandidateRoom {
@@ -27,107 +27,91 @@ export function RoomAssigner({
   currentRoomId,
   candidateRooms,
 }: RoomAssignerProps) {
+  const [selectedRoomId, setSelectedRoomId] = useState(currentRoomId ?? '');
   const [isPending, startTransition] = useTransition();
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [isError, setIsError] = useState(false);
 
-  const handleSelectRoom = (roomId: string) => {
+  useEffect(() => {
+    setSelectedRoomId(currentRoomId ?? '');
+  }, [currentRoomId]);
+
+  const currentRoom = candidateRooms.find((room) => room.id === currentRoomId);
+  const availableRooms = candidateRooms.filter((room) =>
+    room.id !== currentRoomId &&
+    room.isAvailable &&
+    room.isCapacitySufficient &&
+    room.hasRequiredFeatures,
+  );
+  const canSave = selectedRoomId !== (currentRoomId ?? '') &&
+    (selectedRoomId === '' || availableRooms.some((room) => room.id === selectedRoomId));
+
+  const handleSave = () => {
+    if (!canSave) return;
+    setFeedback(null);
+    setIsError(false);
+
     startTransition(async () => {
-      await allocateRoomAction(lessonId, roomId);
+      try {
+        await allocateRoomAction(lessonId, selectedRoomId);
+        setFeedback(selectedRoomId ? 'Sala atribuída.' : 'Sala retirada.');
+      } catch (error) {
+        setIsError(true);
+        setFeedback(error instanceof Error ? error.message : 'Não foi possível atualizar a sala.');
+      }
     });
   };
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap gap-2">
-        {candidateRooms.map((room) => {
-          const isCurrent = room.id === currentRoomId;
-          const isIdeal = room.score === 3;
-          const isAcceptable = room.score === 2;
-          const canAllocate =
-            room.isAvailable &&
-            room.isCapacitySufficient &&
-            room.hasRequiredFeatures;
-
-          return (
-            <div
-              key={room.id}
-              className={'min-w-40 p-3 rounded-lg border text-xs flex flex-col justify-between transition ' +
-                (isCurrent
-                  ? 'bg-blue-50 border-blue-400 ring-1 ring-blue-400'
-                  : isIdeal
-                    ? 'bg-emerald-50/70 border-emerald-300 hover:border-emerald-400'
-                    : isAcceptable
-                      ? 'bg-amber-50/50 border-amber-200 hover:border-amber-300'
-                      : 'bg-slate-50 border-slate-200 opacity-70')}
-            >
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-slate-900">{room.name}</span>
-                  {isIdeal && (
-                    <span className="bg-emerald-600 text-white font-semibold text-[10px] px-1.5 py-0.5 rounded">
-                      Ideal
-                    </span>
-                  )}
-                  {isCurrent && (
-                    <span className="bg-blue-600 text-white font-semibold text-[10px] px-1.5 py-0.5 rounded">
-                      Alocada
-                    </span>
-                  )}
-                </div>
-                <div className="text-slate-600">
-                  {room.capacity} lugares · {room.type}
-                </div>
-                {!room.isAvailable && (
-                  <p className="text-rose-600 text-[10px] font-semibold">
-                    Ocupada neste horário
-                  </p>
-                )}
-                {!room.isCapacitySufficient && (
-                  <p className="text-rose-600 text-[10px] font-semibold">
-                    Lotação insuficiente
-                  </p>
-                )}
-                {!room.isTypeMatch && room.isCapacitySufficient && (
-                  <p className="text-amber-700 text-[10px]">
-                    Tipo de sala diferente do requisito
-                  </p>
-                )}
-                {!room.hasRequiredFeatures && (
-                  <p className="text-rose-600 text-[10px]">
-                    Falta: {room.missingFeatures.join(', ')}
-                  </p>
-                )}
-              </div>
-
-              <div className="mt-2.5 pt-2 border-t border-slate-200/60">
-                {isCurrent ? (
-                  <button
-                    type="button"
-                    onClick={() => handleSelectRoom('')}
-                    disabled={isPending}
-                    className="text-[11px] font-medium text-rose-600 hover:text-rose-800 transition cursor-pointer disabled:opacity-50"
-                  >
-                    Desalocar
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleSelectRoom(room.id)}
-                    disabled={isPending || !canAllocate}
-                    className={'px-2.5 py-1 rounded text-[11px] font-semibold transition ' +
-                      (canAllocate
-                        ? 'bg-slate-800 hover:bg-slate-900 text-white cursor-pointer'
-                        : 'bg-slate-200 text-slate-500 cursor-not-allowed')}
-                  >
-                    {isPending ? 'A alocar...' : 'Alocar sala'}
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })}
+    <div className="space-y-2">
+      <div className="text-xs text-slate-600">
+        <span className="font-medium text-slate-800">Sala atual: </span>
+        {currentRoom
+          ? currentRoom.name + ' · ' + currentRoom.capacity + ' lugares'
+          : currentRoomId
+            ? 'Atribuída'
+            : 'Por atribuir'}
       </div>
-      {candidateRooms.length === 0 && (
-        <p className="text-xs text-slate-500">Não existem salas candidatas compatíveis para esta aula.</p>
+
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <label className="sr-only" htmlFor={'room-' + lessonId}>Escolher sala</label>
+        <select
+          id={'room-' + lessonId}
+          value={selectedRoomId}
+          onChange={(event) => setSelectedRoomId(event.target.value)}
+          disabled={isPending || availableRooms.length === 0 && !currentRoomId}
+          className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 disabled:bg-slate-50"
+        >
+          {!currentRoomId && <option value="">Escolher sala…</option>}
+          {currentRoomId && <option value="">Retirar atribuição atual</option>}
+          {currentRoom && (
+            <option value={currentRoom.id}>
+              {currentRoom.name} (atual)
+            </option>
+          )}
+          {availableRooms.map((room) => (
+            <option key={room.id} value={room.id}>
+              {room.name} · {room.capacity} lugares · {room.type}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={isPending || !canSave}
+          className="rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {isPending ? 'A guardar…' : selectedRoomId ? 'Atribuir sala' : 'Retirar sala'}
+        </button>
+      </div>
+
+      {availableRooms.length === 0 && !currentRoomId && (
+        <p className="text-xs text-amber-800">Não há salas disponíveis que cumpram os requisitos desta aula.</p>
+      )}
+      {feedback && (
+        <p role="status" aria-live="polite" className={'text-xs ' + (isError ? 'text-rose-700' : 'text-emerald-700')}>
+          {feedback}
+        </p>
       )}
     </div>
   );
