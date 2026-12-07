@@ -163,7 +163,7 @@ export function ProfessorManager({
           </div>
           <div className="space-y-1">
             <label htmlFor="professor-shift" className="text-xs font-medium text-slate-600">
-              Turno sem docente ou com atribuição parcial
+              Turno com aulas ainda sem docente
             </label>
             <select
               id="professor-shift"
@@ -212,7 +212,7 @@ export function ProfessorManager({
             disabled={isPending || !selectedShiftId || !selectedProfessorId}
             className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
           >
-            {isPending ? 'A associar…' : 'Associar a todas as aulas do turno'}
+            {isPending ? 'A associar…' : 'Associar às aulas ainda sem docente'}
           </button>
         </div>
       </div>
