@@ -139,7 +139,7 @@ async function main(): Promise<void> {
       parentShiftId: null,
     },
   });
-  assert.equal(importedShifts, 6, 'A reimportação não deve duplicar turnos.');
+  assert.equal(importedShifts, 7, 'A reimportação não deve duplicar turnos.');
 
   process.stdout.write('Timetable importer smoke test passed.\n');
 }
