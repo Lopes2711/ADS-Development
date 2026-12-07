@@ -192,12 +192,9 @@ export default async function MudancasPage() {
                     violation.lesson.id,
                     violation.lesson.shift.course.acronym + ' (' + violation.lesson.shift.name + ')',
                   );
-                  if (violation.relatedLesson) {
-                    repairTargets.set(
-                      violation.relatedLesson.id,
-                      violation.relatedLesson.shift.course.acronym + ' (' + violation.relatedLesson.shift.name + ')',
-                    );
-                  }
+                  // A aula principal é a ocorrência que vamos mover. Ao escolher
+                  // sempre esta, a outra aula permanece no conjunto fixo do solver,
+                  // que tem contexto suficiente para validar o conflito original.
                 }
               }
 
