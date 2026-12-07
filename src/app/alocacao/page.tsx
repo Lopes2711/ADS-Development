@@ -7,7 +7,12 @@ import { RoomOptimizationButton } from '@/components/RoomOptimizationButton';
 export const instant = false;
 
 const PAGE_SIZE = 50;
-const REPAIR_RULES = ['ROOM_CAPACITY', 'ROOM_TYPE', 'ROOM_FEATURE_MISSING'];
+const REPAIR_RULES = [
+  'ROOM_CAPACITY',
+  'ROOM_TYPE',
+  'ROOM_FEATURE_MISSING',
+  'ROOM_REQUIREMENT_UNMAPPED',
+];
 
 function parseStringArray(value: string | null | undefined): string[] {
   if (!value) return [];
@@ -129,13 +134,20 @@ export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) 
     return lesson.shift.requiredFeatures.map((feature) => feature.name);
   };
 
-  const candidateRoomsForLesson = (lesson: (typeof lessons)[number]) => {
+  const candidateRoomsForLesson = (
+    lesson: (typeof lessons)[number],
+    onlyCurrentRoom = false,
+  ) => {
     const requiredTypes = getRequiredRoomTypes(lesson);
     const requiredFeatures = new Set(
       getRequiredFeatures(lesson).map((feature) => feature.trim().toLocaleLowerCase()),
     );
 
-    return rooms.map((room) => {
+    const candidatePool = onlyCurrentRoom
+      ? rooms.filter((room) => room.id === lesson.roomId)
+      : rooms;
+
+    return candidatePool.map((room) => {
       const roomIntervals = occupiedByRoom.get(room.id) ?? [];
       const start = lesson.startTime.getTime();
       const end = lesson.endTime.getTime();
@@ -244,9 +256,18 @@ export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) 
         ) : (
           <div className="space-y-4">
             {lessons.map((lesson) => {
-              const candidates = candidateRoomsForLesson(lesson);
               const requiredRoomTypes = getRequiredRoomTypes(lesson);
               const requiredFeatures = getRequiredFeatures(lesson);
+              const hasUnmappedRoomRequirement = Boolean(
+                lesson.requiresRoom &&
+                lesson.roomRequest?.trim() &&
+                requiredRoomTypes.length === 0 &&
+                requiredFeatures.length === 0
+              );
+              const candidates = candidateRoomsForLesson(
+                lesson,
+                hasUnmappedRoomRequirement,
+              );
               const isCapacityOk = lesson.room
                 ? lesson.room.capacity >= lesson.shift.enrolledStudents
                 : false;
@@ -281,6 +302,12 @@ export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) 
                           Requisito original: {lesson.roomRequest}
                         </p>
                       )}
+                      {hasUnmappedRoomRequirement && (
+                        <p className="mt-2 max-w-xl rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
+                          O pedido de sala ainda não foi mapeado. O sistema não sugere uma sala
+                          diferente até o requisito ser revisto; a sala atualmente registada é preservada.
+                        </p>
+                      )}
                       {requiredFeatures.length > 0 && (
                         <p className="text-xs text-slate-500 mt-1">
                           Características obrigatórias: {requiredFeatures.join(', ')}
@@ -308,7 +335,9 @@ export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) 
                     </div>
                   </div>
                   <div className="border-t border-slate-100 pt-3">
-                    <p className="text-xs font-semibold text-slate-700 mb-2">Melhores salas candidatas</p>
+                    <p className="text-xs font-semibold text-slate-700 mb-2">
+                      {hasUnmappedRoomRequirement ? 'Sala atualmente registada' : 'Melhores salas candidatas'}
+                    </p>
                     <RoomAssigner
                       lessonId={lesson.id}
                       currentRoomId={lesson.roomId}
