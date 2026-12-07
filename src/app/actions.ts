@@ -365,31 +365,105 @@ export async function optimizeRoomAllocationAction(): Promise<{
     updates.push({ lessonId: assignment.lesson_id, roomId: assignment.room_id });
   }
 
-  // Confirma que as aulas não foram alteradas enquanto o solver estava a trabalhar.
-  const currentLessons = await prisma.lesson.findMany({
-    where: { scheduleId: mainSchedule.id },
-    select: { id: true, roomId: true, startTime: true, endTime: true },
-  });
+  // Confirma que os dados relevantes não foram alterados enquanto o solver trabalhava.
+  const [currentLessons, currentRooms] = await Promise.all([
+    prisma.lesson.findMany({
+      where: { scheduleId: mainSchedule.id },
+      include: {
+        shift: {
+          select: {
+            enrolledStudents: true,
+            roomTypeReq: true,
+            requiredFeatures: { select: { name: true } },
+          },
+        },
+      },
+    }),
+    prisma.room.findMany({ include: { features: { select: { name: true } } } }),
+  ]);
+
+  const normaliseNames = (names: string[]) =>
+    names.map((name) => name.trim().toLocaleLowerCase()).sort();
+
   const snapshot = new Map(lessons.map((lesson) => [
     lesson.id,
     {
       roomId: lesson.roomId,
       startTime: lesson.startTime.getTime(),
       endTime: lesson.endTime.getTime(),
+      enrolledStudents: lesson.shift.enrolledStudents,
+      roomTypeReq: lesson.shift.roomTypeReq,
+      requiredFeatures: normaliseNames(
+        lesson.shift.requiredFeatures.map((feature) => feature.name),
+      ),
     },
   ]));
 
-  if (
+  const snapshotRooms = new Map(rooms.map((room) => [
+    room.id,
+    {
+      capacity: room.capacity,
+      type: room.type.trim().toLocaleLowerCase(),
+      features: normaliseNames(room.features.map((feature) => feature.name)),
+    },
+  ]));
+
+  const lessonsChanged =
     currentLessons.length !== lessons.length ||
     currentLessons.some((lesson) => {
       const original = snapshot.get(lesson.id);
-      return !original ||
-        original.roomId !== lesson.roomId ||
+      if (!original) return true;
+
+      const requiredFeatures = normaliseNames(
+        lesson.shift.requiredFeatures.map((feature) => feature.name),
+      );
+      return original.roomId !== lesson.roomId ||
         original.startTime !== lesson.startTime.getTime() ||
-        original.endTime !== lesson.endTime.getTime();
-    })
-  ) {
-    throw new Error('O horário foi alterado durante a otimização. Executa novamente para obter uma solução atualizada.');
+        original.endTime !== lesson.endTime.getTime() ||
+        original.enrolledStudents !== lesson.shift.enrolledStudents ||
+        original.roomTypeReq !== lesson.shift.roomTypeReq ||
+        JSON.stringify(original.requiredFeatures) !== JSON.stringify(requiredFeatures);
+    });
+
+  const roomsChanged =
+    currentRooms.length !== rooms.length ||
+    currentRooms.some((room) => {
+      const original = snapshotRooms.get(room.id);
+      if (!original) return true;
+
+      const features = normaliseNames(room.features.map((feature) => feature.name));
+      return original.capacity !== room.capacity ||
+        original.type !== room.type.trim().toLocaleLowerCase() ||
+        JSON.stringify(original.features) !== JSON.stringify(features);
+    });
+
+  if (lessonsChanged || roomsChanged) {
+    throw new Error('Os dados do horário ou das salas foram alterados durante a otimização. Executa novamente para obter uma solução atualizada.');
+  }
+
+  // Verificação independente de segurança: a resposta não pode atribuir
+  // a mesma sala a aulas que se sobrepõem.
+  const assignmentsByRoom = new Map<string, typeof lessons>();
+  for (const update of updates) {
+    if (!update.roomId) continue;
+    const lesson = lessonsById.get(update.lessonId);
+    if (!lesson) throw new Error('A resposta do solver referencia uma aula desconhecida.');
+
+    const roomLessons = assignmentsByRoom.get(update.roomId) ?? [];
+    roomLessons.push(lesson);
+    assignmentsByRoom.set(update.roomId, roomLessons);
+  }
+
+  for (const [roomId, roomLessons] of assignmentsByRoom) {
+    roomLessons.sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+    let latestEnd = Number.NEGATIVE_INFINITY;
+
+    for (const lesson of roomLessons) {
+      if (lesson.startTime.getTime() < latestEnd) {
+        throw new Error('A solução do solver contém sobreposição na sala ' + roomId + '. Nenhuma alteração foi aplicada.');
+      }
+      latestEnd = Math.max(latestEnd, lesson.endTime.getTime());
+    }
   }
 
   const changedUpdates = updates.filter(
@@ -416,8 +490,8 @@ export async function optimizeRoomAllocationAction(): Promise<{
 
   return {
     status: result.status,
-    assignedCount: result.assigned_count,
-    unassignedCount: result.unassigned_count,
+    assignedCount: updates.filter((update) => update.roomId !== null).length,
+    unassignedCount: updates.filter((update) => update.roomId === null).length,
     changedCount: changedUpdates.length,
   };
 }
