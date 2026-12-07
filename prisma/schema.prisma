@@ -31,14 +31,21 @@ model User {
 // HORÁRIO / CENÁRIO DE SIMULAÇÃO (Requisitos 2, 4 e 8)
 // ------------------------------------------------------
 model Schedule {
-  id          String      @id @default(uuid())
-  name        String      // Ex: "Horário Oficial 2024/2025 S1", "Simulação Desdobramento PL1"
-  isMain      Boolean     @default(false) // Indica se é o horário ativo/oficial
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
+  id                String      @id @default(uuid())
+  name              String
+  isMain            Boolean     @default(false)
+  scenarioType      String      @default("BASE") // BASE | SPLIT_SHIFT | CHANGE_PROFESSOR
+  description       String?
+  parentScheduleId  String?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
 
-  lessons     Lesson[]
-  violations  Violation[]
+  parentSchedule    Schedule?   @relation("ScheduleScenarios", fields: [parentScheduleId], references: [id], onDelete: SetNull)
+  childSchedules    Schedule[]  @relation("ScheduleScenarios")
+  lessons           Lesson[]
+  violations        Violation[]
+
+  @@index([parentScheduleId])
 }
 
 // ------------------------------------------------------
