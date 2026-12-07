@@ -84,7 +84,7 @@ export async function seedDatabase() {
   const roomLab1 = await prisma.room.create({
     data: { name: 'Lab 1.10 (Informática)', capacity: 36, type: 'Laboratório' },
   });
-  const roomLab2 = await prisma.room.create({
+  await prisma.room.create({
     data: { name: 'Lab 2.05 (Multimédia)', capacity: 40, type: 'Laboratório' },
   });
   const roomNormal1 = await prisma.room.create({
