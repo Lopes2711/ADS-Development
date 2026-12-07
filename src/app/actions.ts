@@ -5,136 +5,219 @@ import { evaluateScheduleRules } from '@/lib/ruleEngine';
 import { seedDatabase } from '@/lib/seed';
 import { revalidatePath } from 'next/cache';
 
-/**
- * Ação para semear a base de dados com o cenário de teste inicial
- */
+/** Revalida as páginas que apresentam informação sobre horários e violações. */
+function refreshSchedulePages() {
+  revalidatePath('/');
+  revalidatePath('/horarios');
+  revalidatePath('/regras');
+  revalidatePath('/alocacao');
+  revalidatePath('/mudancas');
+  revalidatePath('/importar');
+}
+
+/** Ação para semear a base de dados com o cenário de teste inicial. */
 export async function seedDataAction(): Promise<void> {
   await seedDatabase();
-  revalidatePath('/');
-  revalidatePath('/horarios');
-  revalidatePath('/regras');
-  revalidatePath('/alocacao');
-  revalidatePath('/mudancas');
-  revalidatePath('/importar');
+  refreshSchedulePages();
 }
 
-/**
- * Reavaliação de todas as regras no horário atual
- */
+/** Reavalia as regras de todos os horários existentes. */
 export async function reevaluateScheduleAction(): Promise<void> {
   await evaluateScheduleRules();
-  revalidatePath('/');
-  revalidatePath('/horarios');
-  revalidatePath('/regras');
-  revalidatePath('/alocacao');
-  revalidatePath('/mudancas');
-  revalidatePath('/importar');
+  refreshSchedulePages();
 }
 
-/**
- * Requisito 2: Ativar ou desativar uma regra de funcionamento
- */
+/** Requisito 2: Ativar ou desativar uma regra de funcionamento. */
 export async function toggleRuleAction(ruleId: string, isActive: boolean): Promise<void> {
-  await prisma.rule.update({
-    where: { id: ruleId },
-    data: { isActive },
-  });
+  await prisma.rule.update({ where: { id: ruleId }, data: { isActive } });
   await evaluateScheduleRules();
-  revalidatePath('/regras');
-  revalidatePath('/');
-  revalidatePath('/horarios');
+  refreshSchedulePages();
 }
 
-/**
- * Requisito 4: Alocar / Atribuir uma sala a uma aula
- */
+/** Requisito 4: Atribuir ou remover a sala de uma aula. */
 export async function allocateRoomAction(lessonId: string, roomId: string): Promise<void> {
+  const lesson = await prisma.lesson.findUnique({
+    where: { id: lessonId },
+    select: { scheduleId: true },
+  });
+  if (!lesson) throw new Error('Aula não encontrada.');
+  if (roomId && !(await prisma.room.findUnique({ where: { id: roomId } }))) {
+    throw new Error('Sala não encontrada.');
+  }
   await prisma.lesson.update({
     where: { id: lessonId },
-    data: { roomId: roomId ? roomId : null },
+    data: { roomId: roomId || null },
   });
-  await evaluateScheduleRules();
-  revalidatePath('/alocacao');
-  revalidatePath('/horarios');
-  revalidatePath('/');
-  revalidatePath('/mudancas');
+  await evaluateScheduleRules(lesson.scheduleId);
+  refreshSchedulePages();
+}
+
+/** Obtém o horário oficial que serve de base às simulações. */
+async function getMainSchedule() {
+  const schedule = await prisma.schedule.findFirst({
+    where: { isMain: true },
+    orderBy: { createdAt: 'asc' },
+  });
+  if (!schedule) {
+    throw new Error('Ainda não existe um horário principal para criar uma simulação.');
+  }
+  return schedule;
 }
 
 /**
- * Requisito 8: Desdobramento de turno / turma (ex: turma com muitos inscritos)
+ * Requisito 8: cria um cenário independente com o desdobramento de um turno.
+ * O horário oficial não é alterado. O segundo grupo começa no mesmo período,
+ * sem sala atribuída, para que o motor de regras revele os conflitos por resolver.
  */
-export async function splitShiftAction(shiftId: string): Promise<void> {
-  const shift = await prisma.shift.findUnique({
-    where: { id: shiftId },
-    include: { course: true, lessons: true },
-  });
-
-  if (!shift) throw new Error('Turno não encontrado');
-
-  const halfStudents = Math.ceil(shift.enrolledStudents / 2);
-  const remainingStudents = shift.enrolledStudents - halfStudents;
-
-  // Atualiza o turno original para metade dos estudantes (ex: "PL2A")
-  const originalName = shift.name;
-  await prisma.shift.update({
-    where: { id: shiftId },
-    data: {
-      name: `${originalName}-A`,
-      enrolledStudents: halfStudents,
-    },
-  });
-
-  // Cria o novo turno desdobrado (ex: "PL2B")
-  const newShift = await prisma.shift.create({
-    data: {
-      name: `${originalName}-B`,
-      enrolledStudents: remainingStudents,
-      roomTypeReq: shift.roomTypeReq,
-      courseId: shift.courseId,
-    },
-  });
-
-  // Cria uma nova aula para o novo turno num bloco alternativo para não colidir
-  if (shift.lessons.length > 0) {
-    const originalLesson = shift.lessons[0];
-    const newStart = new Date(originalLesson.startTime);
-    // Agendamos para o dia seguinte
-    newStart.setDate(newStart.getDate() + 1);
-    const newEnd = new Date(originalLesson.endTime);
-    newEnd.setDate(newEnd.getDate() + 1);
-
-    await prisma.lesson.create({
-      data: {
-        date: newStart,
-        startTime: newStart,
-        endTime: newEnd,
-        scheduleId: originalLesson.scheduleId,
-        shiftId: newShift.id,
-        roomId: null,
-        professorId: originalLesson.professorId,
-      },
-    });
+export async function splitShiftAction(shiftId: string): Promise<string> {
+  const mainSchedule = await getMainSchedule();
+  const [shift, sourceLessons] = await Promise.all([
+    prisma.shift.findUnique({
+      where: { id: shiftId },
+      include: { course: true, requiredFeatures: true },
+    }),
+    prisma.lesson.findMany({
+      where: { scheduleId: mainSchedule.id, shiftId },
+      orderBy: { startTime: 'asc' },
+    }),
+  ]);
+  if (!shift) throw new Error('Turno não encontrado.');
+  if (sourceLessons.length === 0) {
+    throw new Error('O turno selecionado não tem aulas no horário principal.');
+  }
+  if (shift.enrolledStudents < 2) {
+    throw new Error('O turno precisa de pelo menos dois alunos para ser dividido.');
   }
 
-  await evaluateScheduleRules();
-  revalidatePath('/mudancas');
-  revalidatePath('/horarios');
-  revalidatePath('/');
-  revalidatePath('/alocacao');
+  const studentsA = Math.ceil(shift.enrolledStudents / 2);
+  const studentsB = shift.enrolledStudents - studentsA;
+  const scenarioId = await prisma.$transaction(async (transaction) => {
+    const scenario = await transaction.schedule.create({
+      data: {
+        name: 'Simulação de desdobramento — ' + shift.course.acronym + ' ' + shift.name,
+        scenarioType: 'SPLIT_SHIFT',
+        description: 'Cópia de "' + mainSchedule.name + '". O turno foi dividido em dois grupos de ' +
+          studentsA + ' e ' + studentsB + ' alunos para avaliar o impacto da alteração.',
+        parentScheduleId: mainSchedule.id,
+        isMain: false,
+      },
+    });
+
+    const requiredFeatures = {
+      connect: shift.requiredFeatures.map((feature) => ({ id: feature.id })),
+    };
+    const [shiftA, shiftB] = await Promise.all([
+      transaction.shift.create({
+        data: {
+          name: shift.name + '-A',
+          type: shift.type,
+          enrolledStudents: studentsA,
+          roomTypeReq: shift.roomTypeReq,
+          courseId: shift.courseId,
+          parentShiftId: shift.id,
+          requiredFeatures,
+        },
+      }),
+      transaction.shift.create({
+        data: {
+          name: shift.name + '-B',
+          type: shift.type,
+          enrolledStudents: studentsB,
+          roomTypeReq: shift.roomTypeReq,
+          courseId: shift.courseId,
+          parentShiftId: shift.id,
+          requiredFeatures,
+        },
+      }),
+    ]);
+
+    const lessons = await transaction.lesson.findMany({
+      where: { scheduleId: mainSchedule.id },
+      orderBy: { startTime: 'asc' },
+    });
+    for (const lesson of lessons) {
+      const isSelectedShift = lesson.shiftId === shift.id;
+      await transaction.lesson.create({
+        data: {
+          date: lesson.date,
+          startTime: lesson.startTime,
+          endTime: lesson.endTime,
+          scheduleId: scenario.id,
+          shiftId: isSelectedShift ? shiftA.id : lesson.shiftId,
+          roomId: lesson.roomId,
+          professorId: lesson.professorId,
+        },
+      });
+      if (isSelectedShift) {
+        await transaction.lesson.create({
+          data: {
+            date: lesson.date,
+            startTime: lesson.startTime,
+            endTime: lesson.endTime,
+            scheduleId: scenario.id,
+            shiftId: shiftB.id,
+            roomId: null,
+            professorId: lesson.professorId,
+          },
+        });
+      }
+    }
+    return scenario.id;
+  });
+  await evaluateScheduleRules(scenarioId);
+  refreshSchedulePages();
+  return scenarioId;
 }
 
-/**
- * Requisito 8: Mudança de Professor de uma Aula / UC
- */
-export async function changeProfessorAction(lessonId: string, newProfessorId: string): Promise<void> {
-  await prisma.lesson.update({
-    where: { id: lessonId },
-    data: { professorId: newProfessorId },
-  });
+/** Simula a mudança de docente numa cópia independente do horário oficial. */
+export async function changeProfessorAction(
+  lessonId: string,
+  newProfessorId: string,
+): Promise<string> {
+  const mainSchedule = await getMainSchedule();
+  const [selectedLesson, professor] = await Promise.all([
+    prisma.lesson.findFirst({
+      where: { id: lessonId, scheduleId: mainSchedule.id },
+      include: { shift: { include: { course: true } } },
+    }),
+    prisma.professor.findUnique({ where: { id: newProfessorId } }),
+  ]);
+  if (!selectedLesson) throw new Error('Aula não encontrada no horário principal.');
+  if (!professor) throw new Error('Docente selecionado não encontrado.');
 
-  await evaluateScheduleRules();
-  revalidatePath('/mudancas');
-  revalidatePath('/horarios');
-  revalidatePath('/');
-  revalidatePath('/regras');
+  const scenarioId = await prisma.$transaction(async (transaction) => {
+    const scenario = await transaction.schedule.create({
+      data: {
+        name: 'Simulação de mudança de docente — ' + selectedLesson.shift.course.acronym +
+          ' ' + selectedLesson.shift.name,
+        scenarioType: 'CHANGE_PROFESSOR',
+        description: 'Cópia de "' + mainSchedule.name + '". A aula de ' +
+          selectedLesson.shift.course.acronym + ' (' + selectedLesson.shift.name +
+          ') foi atribuída a ' + professor.name + '.',
+        parentScheduleId: mainSchedule.id,
+        isMain: false,
+      },
+    });
+    const lessons = await transaction.lesson.findMany({
+      where: { scheduleId: mainSchedule.id },
+      orderBy: { startTime: 'asc' },
+    });
+    for (const lesson of lessons) {
+      await transaction.lesson.create({
+        data: {
+          date: lesson.date,
+          startTime: lesson.startTime,
+          endTime: lesson.endTime,
+          scheduleId: scenario.id,
+          shiftId: lesson.shiftId,
+          roomId: lesson.roomId,
+          professorId: lesson.id === lessonId ? newProfessorId : lesson.professorId,
+        },
+      });
+    }
+    return scenario.id;
+  });
+  await evaluateScheduleRules(scenarioId);
+  refreshSchedulePages();
+  return scenarioId;
 }
