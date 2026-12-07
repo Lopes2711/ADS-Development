@@ -54,9 +54,16 @@ export async function seedDatabase() {
       {
         code: 'ROOM_TYPE',
         name: 'Conformidade do Tipo de Sala',
-        description: 'O tipo de sala deve coincidir com os requisitos pedagógicos do turno.',
+        description: 'O tipo de sala deve coincidir com os requisitos pedagógicos da aula.',
         isActive: true,
         severity: 'AVISO',
+      },
+      {
+        code: 'ROOM_FEATURE_MISSING',
+        name: 'Características Obrigatórias da Sala',
+        description: 'A sala deve possuir todas as características e equipamentos obrigatórios para a aula.',
+        isActive: true,
+        severity: 'ERRO',
       },
       {
         code: 'MISSING_ROOM',
