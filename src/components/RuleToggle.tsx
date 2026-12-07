@@ -1,7 +1,7 @@
 'use client';
 
 import { useTransition } from 'react';
-import { toggleRuleAction } from '@/app/actions';
+import { toggleRuleAction } from '@/app/actions/rules';
 
 interface RuleToggleProps {
   ruleId: string;
