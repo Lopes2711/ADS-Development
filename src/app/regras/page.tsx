@@ -62,7 +62,7 @@ export default async function RegrasPage({ searchParams }: RegrasPageProps) {
       },
     },
     orderBy: [
-      { severity: 'asc' },
+      { severity: 'desc' },
       { scheduleId: 'asc' },
       { ruleCode: 'asc' },
       { id: 'asc' },
@@ -189,6 +189,12 @@ export default async function RegrasPage({ searchParams }: RegrasPageProps) {
                       </p>
                     )}
                     <p className="mt-2 text-xs text-slate-500">
+                      {violation.lesson.date.toLocaleDateString('pt-PT', { timeZone: 'UTC' })}
+                      {' · '}
+                      {violation.lesson.startTime.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}
+                      {'–'}
+                      {violation.lesson.endTime.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}
+                      {' · '}
                       {violation.schedule.name}
                       {violation.ruleCode ? ' · ' + violation.ruleCode : ''}
                     </p>
