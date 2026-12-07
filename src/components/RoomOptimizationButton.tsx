@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { optimizeRoomAllocationAction } from '@/app/actions';
+import { optimizeRoomAllocationAction } from '@/app/actions/rooms';
 
 interface RoomOptimizationButtonProps {
   scheduleId?: string;
