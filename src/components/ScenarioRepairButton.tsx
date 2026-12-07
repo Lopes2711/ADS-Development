@@ -4,7 +4,7 @@ import { useState, useTransition } from 'react';
 import {
   optimizeScenarioLessonTimeAction,
   optimizeSplitShiftScenarioAction,
-} from '@/app/actions';
+} from '@/app/actions/scenarios';
 
 interface ScenarioRepairButtonProps {
   scheduleId: string;
