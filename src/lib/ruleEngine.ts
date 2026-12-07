@@ -118,6 +118,32 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
 
     // Regras relativas a cada aula e à respetiva sala.
     for (const lesson of lessons) {
+      const configuredRoomTypes = parseStringArray(lesson.requiredRoomTypes);
+      const effectiveRoomTypes = configuredRoomTypes.length > 0
+        ? configuredRoomTypes
+        : lesson.shift.roomTypeReq ? [lesson.shift.roomTypeReq] : [];
+      const configuredFeatures = parseStringArray(lesson.requiredFeatures);
+      const effectiveRequiredFeatures = configuredFeatures.length > 0
+        ? configuredFeatures
+        : lesson.shift.requiredFeatures.map((feature) => feature.name);
+      const hasUnmappedRoomRequirement = Boolean(
+        lesson.requiresRoom &&
+        lesson.roomRequest?.trim() &&
+        effectiveRoomTypes.length === 0 &&
+        effectiveRequiredFeatures.length === 0,
+      );
+
+      if (hasUnmappedRoomRequirement) {
+        addViolation(
+          'ROOM_REQUIREMENT_UNMAPPED',
+          lesson,
+          'O pedido de sala "' + lesson.roomRequest +
+            '" ainda não está associado a um tipo de sala ou característica reconhecida. ' +
+            'A atribuição automática fica limitada até o requisito ser revisto.',
+          'AVISO',
+        );
+      }
+
       if (!lesson.room) {
         if (lesson.requiresRoom) {
           addViolation(
@@ -145,11 +171,6 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
         );
       }
 
-      const requiredRoomTypes = parseStringArray(lesson.requiredRoomTypes);
-      const effectiveRoomTypes = requiredRoomTypes.length > 0
-        ? requiredRoomTypes
-        : lesson.shift.roomTypeReq ? [lesson.shift.roomTypeReq] : [];
-
       if (
         effectiveRoomTypes.length > 0 &&
         !effectiveRoomTypes.some(
@@ -167,10 +188,6 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
         );
       }
 
-      const lessonRequiredFeatures = parseStringArray(lesson.requiredFeatures);
-      const effectiveRequiredFeatures = lessonRequiredFeatures.length > 0
-        ? lessonRequiredFeatures
-        : lesson.shift.requiredFeatures.map((feature) => feature.name);
       const availableFeatureNames = new Set(
         assignedRoom.features.map((feature) => feature.name.trim().toLocaleLowerCase()),
       );
@@ -225,14 +242,17 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
         group.sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
 
         let block: typeof lessons = [];
+        let blockEnd = Number.NEGATIVE_INFINITY;
 
         const validateBlock = () => {
           if (block.length === 0) return;
 
           const firstLesson = block[0];
-          const lastLesson = block[block.length - 1];
+          const lastLesson = block.reduce((latest, lesson) =>
+            lesson.endTime.getTime() > latest.endTime.getTime() ? lesson : latest,
+          );
           const durationMinutes =
-            (lastLesson.endTime.getTime() - firstLesson.startTime.getTime()) / 60000;
+            (blockEnd - firstLesson.startTime.getTime()) / 60000;
 
           if (durationMinutes > maxDurationMinutes) {
             addViolation(
@@ -249,16 +269,17 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
         };
 
         for (const lesson of group) {
-          const previousLesson = block[block.length - 1];
-          const isConsecutive =
-            previousLesson !== undefined &&
-            lesson.startTime.getTime() <= previousLesson.endTime.getTime();
+          const lessonStart = lesson.startTime.getTime();
+          const isConsecutive = block.length > 0 && lessonStart <= blockEnd;
 
           if (block.length > 0 && !isConsecutive) {
             validateBlock();
             block = [];
+            blockEnd = Number.NEGATIVE_INFINITY;
           }
+
           block.push(lesson);
+          blockEnd = Math.max(blockEnd, lesson.endTime.getTime());
         }
 
         validateBlock();
