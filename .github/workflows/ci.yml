@@ -36,6 +36,14 @@ jobs:
       - name: Test CSV parser
         run: npm run test:csv
 
+      - name: Import fixture timetable twice
+        run: |
+          npm run import:timetable -- --timetable "./scripts/tests/fixtures/timetable.csv" --rooms "./scripts/tests/fixtures/rooms.csv"
+          npm run import:timetable -- --timetable "./scripts/tests/fixtures/timetable.csv" --rooms "./scripts/tests/fixtures/rooms.csv"
+
+      - name: Verify importer result
+        run: npm run test:importer
+
       - name: Lint
         run: npm run lint
 
