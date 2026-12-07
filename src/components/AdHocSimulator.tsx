@@ -212,8 +212,7 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
               ? 'border-blue-600 text-blue-600'
               : 'border-transparent text-slate-500 hover:text-slate-800')}
         >
-          <span>✂️</span>
-          <span>Desdobramento de Turma / Turno</span>
+          <span>Dividir turno</span>
         </button>
 
         <button
@@ -225,19 +224,17 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
               ? 'border-blue-600 text-blue-600'
               : 'border-transparent text-slate-500 hover:text-slate-800')}
         >
-          <span>👨‍🏫</span>
-          <span>Mudança de Docente</span>
+          <span>Mudar docente</span>
         </button>
       </div>
 
       {activeTab === 'split' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
             <div>
-              <h3 className="font-bold text-slate-900 text-base">1. Selecionar turno</h3>
+              <h3 className="text-base font-semibold text-slate-950">Escolher turno</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                O desdobramento divide o número de inscritos em dois grupos semelhantes.
-                A disponibilidade de docentes, salas e novos períodos tem de ser validada depois.
+                Divide os alunos inscritos em dois grupos de dimensão semelhante.
               </p>
             </div>
 
@@ -271,7 +268,7 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
                 <p className="text-xs text-slate-500">Não foram encontrados turnos com esse texto.</p>
               )}
               {filteredShifts.length === 100 && (
-                <p className="text-[11px] text-slate-400">A mostrar os primeiros 100 resultados. Refina a pesquisa para encontrar outro turno.</p>
+                <p className="text-[11px] text-slate-500">A mostrar os primeiros 100 resultados. Refina a pesquisa para encontrar outro turno.</p>
               )}
             </div>
 
@@ -308,44 +305,13 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
               disabled={isPending || !selectedShift}
               className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm transition cursor-pointer disabled:opacity-50"
             >
-              {isPending ? 'A criar simulação…' : 'Criar simulação de desdobramento'}
+              {isPending ? 'A criar simulação…' : 'Criar simulação'}
             </button>
           </div>
 
-          <div className="bg-slate-900 text-white p-6 rounded-xl border border-slate-700 space-y-4">
-            <h3 className="font-bold text-base text-white">O que é avaliado?</h3>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              A simulação duplica as aulas do turno em dois grupos, mantendo inicialmente
-              o mesmo horário. O motor de regras volta a validar o cenário completo.
-            </p>
-            {selectedShift ? (
-              <div className="space-y-3 text-xs">
-                <div className="p-3 rounded-lg bg-slate-800 border border-slate-700">
-                  <span className="font-semibold text-slate-100">Alteração proposta</span>
-                  <p className="text-slate-300 mt-1">
-                    {selectedShift.name}: {selectedShift.enrolledStudents} alunos passam a
-                    ser representados por dois grupos de{' '}
-                    {Math.ceil(selectedShift.enrolledStudents / 2)} e{' '}
-                    {Math.floor(selectedShift.enrolledStudents / 2)} alunos.
-                  </p>
-                </div>
-                <div className="p-3 rounded-lg bg-slate-800 border border-slate-700">
-                  <span className="font-semibold text-amber-300">Pontos que precisam de validação</span>
-                  <ul className="list-disc pl-4 mt-1 text-slate-300 space-y-1">
-                    <li>Conflitos com o docente atual se ambos os grupos mantiverem o mesmo professor.</li>
-                    <li>Disponibilidade de duas salas compatíveis no intervalo selecionado.</li>
-                    <li>Necessidade de encontrar outro período para um dos grupos.</li>
-                  </ul>
-                </div>
-                <p className="text-[11px] text-slate-400">
-                  O sistema não assume que existem salas livres nem que a divisão resolve
-                  automaticamente as restrições de capacidade.
-                </p>
-              </div>
-            ) : (
-              <p className="text-xs text-slate-400">Não existem turnos para desdobrar neste horário.</p>
-            )}
-          </div>
+          <p className="mt-3 text-xs leading-5 text-slate-500">
+            As aulas dos dois grupos começam no mesmo horário. Depois da criação, podes avaliar conflitos e procurar um novo período para o grupo B.
+          </p>
         </div>
       )}
 
@@ -353,7 +319,7 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
             <div>
-              <h3 className="font-bold text-slate-900 text-base">1. Selecionar aula e novo docente</h3>
+              <h3 className="text-base font-semibold text-slate-950">Escolher aula e docente</h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 As aulas são carregadas apenas para o turno selecionado.
               </p>
@@ -446,36 +412,35 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
               disabled={isPending || !selectedLessonId || !selectedProfId || professors.length === 0}
               className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm transition cursor-pointer disabled:opacity-50"
             >
-              {isPending ? 'A criar simulação…' : 'Simular mudança de docente'}
+              {isPending ? 'A criar simulação…' : 'Criar simulação'}
             </button>
           </div>
 
-          <div className="bg-slate-900 text-white p-6 rounded-xl border border-slate-700 space-y-4">
-            <h3 className="font-bold text-base text-white">2. Impacto sobre o docente</h3>
-            <p className="text-xs text-slate-300">
-              A pré-avaliação consulta as aulas simultâneas já atribuídas ao docente selecionado.
-              A simulação completa volta a executar todas as regras sobre a cópia do horário.
+          <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 text-slate-900 space-y-4">
+            <h3 className="text-base font-semibold text-slate-950">Conflitos com o novo docente</h3>
+            <p className="text-xs text-slate-600">
+              Verifica se o docente já tem outra aula no mesmo período.
             </p>
 
             {isCheckingConflicts ? (
-              <div className="p-4 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-300">
+              <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
                 A verificar sobreposições…
               </div>
             ) : currentPreviewError ? (
-              <div className="p-4 rounded-lg bg-rose-950/60 border border-rose-800 text-xs text-rose-200">
+              <div className="p-4 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
                 {currentPreviewError}
               </div>
             ) : !selectedProfId || !selectedLesson ? (
-              <div className="p-4 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-400">
+              <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-500">
                 Seleciona uma aula e um docente para consultar o impacto.
               </div>
             ) : currentConflicts && currentConflicts.length > 0 ? (
-              <div className="p-4 rounded-lg bg-rose-950/60 border border-rose-800 space-y-2">
-                <p className="text-sm font-bold text-rose-300">
+              <div className="p-4 rounded-lg bg-rose-50 border border-rose-200 space-y-2">
+                <p className="text-sm font-bold text-rose-800">
                   {currentConflicts.length} sobreposição(ões) detetada(s)
                 </p>
                 {currentConflicts.map((conflict, index) => (
-                  <div key={index} className="text-xs text-rose-100">
+                  <div key={index} className="text-xs text-rose-700">
                     {conflict.courseAcronym} ({conflict.shiftName}) — {formatDateTime(conflict.startTime)}
                     {'–'}
                     {new Date(conflict.endTime).toLocaleTimeString('pt-PT', {
@@ -487,9 +452,9 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
                 ))}
               </div>
             ) : currentConflicts && targetProfessor ? (
-              <div className="p-4 rounded-lg bg-emerald-950/60 border border-emerald-800/80 space-y-1">
-                <p className="text-sm font-bold text-emerald-300">Sem sobreposições existentes</p>
-                <p className="text-xs text-emerald-100">
+              <div className="p-4 rounded-lg bg-emerald-50 border border-emerald-200 space-y-1">
+                <p className="text-sm font-bold text-emerald-800">Sem sobreposições existentes</p>
+                <p className="text-xs text-emerald-700">
                   Não foram encontradas outras aulas simultâneas atribuídas a {targetProfessor.name}.
                 </p>
               </div>
