@@ -7,6 +7,18 @@ import { revalidatePath } from 'next/cache';
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 
+function parseStringArray(value: string | null | undefined): string[] {
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Revalida as páginas que apresentam informação sobre horários e violações. */
 function refreshSchedulePages() {
   revalidatePath('/');
@@ -166,6 +178,10 @@ export async function splitShiftAction(shiftId: string): Promise<string> {
         shiftId: isSelectedShift ? shiftA.id : lesson.shiftId,
         roomId: lesson.roomId,
         professorId: lesson.professorId,
+        roomRequest: lesson.roomRequest,
+        requiredRoomTypes: lesson.requiredRoomTypes,
+        requiredFeatures: lesson.requiredFeatures,
+        requiresRoom: lesson.requiresRoom,
       });
 
       if (isSelectedShift) {
@@ -178,6 +194,10 @@ export async function splitShiftAction(shiftId: string): Promise<string> {
           shiftId: shiftB.id,
           roomId: null,
           professorId: lesson.professorId,
+          roomRequest: lesson.roomRequest,
+          requiredRoomTypes: lesson.requiredRoomTypes,
+          requiredFeatures: lesson.requiredFeatures,
+          requiresRoom: lesson.requiresRoom,
         });
       }
     }
@@ -232,6 +252,10 @@ export async function changeProfessorAction(
       shiftId: lesson.shiftId,
       roomId: lesson.roomId,
       professorId: lesson.id === lessonId ? newProfessorId : lesson.professorId,
+      roomRequest: lesson.roomRequest,
+      requiredRoomTypes: lesson.requiredRoomTypes,
+      requiredFeatures: lesson.requiredFeatures,
+      requiresRoom: lesson.requiresRoom,
     }));
 
     await insertLessonsInBatches(transaction, copiedLessons);
@@ -251,6 +275,7 @@ export async function optimizeRoomAllocationAction(): Promise<{
   status: string;
   assignedCount: number;
   unassignedCount: number;
+  notRequiredCount: number;
   changedCount: number;
 }> {
   const mainSchedule = await getMainSchedule();
@@ -281,8 +306,17 @@ export async function optimizeRoomAllocationAction(): Promise<{
       start_time: lesson.startTime.getTime(),
       end_time: lesson.endTime.getTime(),
       enrolled_students: lesson.shift.enrolledStudents,
-      required_room_type: lesson.shift.roomTypeReq,
-      required_features: lesson.shift.requiredFeatures.map((feature) => feature.name),
+      required_room_types: (() => {
+        const configured = parseStringArray(lesson.requiredRoomTypes);
+        if (configured.length > 0) return configured;
+        return lesson.shift.roomTypeReq ? [lesson.shift.roomTypeReq] : [];
+      })(),
+      required_features: (() => {
+        const configured = parseStringArray(lesson.requiredFeatures);
+        if (configured.length > 0) return configured;
+        return lesson.shift.requiredFeatures.map((feature) => feature.name);
+      })(),
+      requires_room: lesson.requiresRoom,
       current_room_id: lesson.roomId,
     })),
     rooms: rooms.map((room) => ({
@@ -319,7 +353,8 @@ export async function optimizeRoomAllocationAction(): Promise<{
     status: string;
     assigned_count: number;
     unassigned_count: number;
-    assignments: { lesson_id: string; room_id: string | null; status: string }[];
+    not_required_count: number;
+    assignments: { lesson_id: string; room_id: string | null; status: string; reason?: string | null }[];
   };
 
   if (result.status !== 'OPTIMAL' && result.status !== 'FEASIBLE') {
@@ -346,8 +381,12 @@ export async function optimizeRoomAllocationAction(): Promise<{
       const room = roomsById.get(assignment.room_id);
       if (!room) throw new Error('O solver devolveu uma sala inexistente.');
 
+      const configuredFeatures = parseStringArray(lesson.requiredFeatures);
+      const effectiveFeatures = configuredFeatures.length > 0
+        ? configuredFeatures
+        : lesson.shift.requiredFeatures.map((feature) => feature.name);
       const requiredFeatures = new Set(
-        lesson.shift.requiredFeatures.map((feature) => feature.name.trim().toLocaleLowerCase()),
+        effectiveFeatures.map((feature) => feature.trim().toLocaleLowerCase()),
       );
       const availableFeatures = new Set(
         room.features.map((feature) => feature.name.trim().toLocaleLowerCase()),
@@ -393,6 +432,10 @@ export async function optimizeRoomAllocationAction(): Promise<{
       endTime: lesson.endTime.getTime(),
       enrolledStudents: lesson.shift.enrolledStudents,
       roomTypeReq: lesson.shift.roomTypeReq,
+      roomRequest: lesson.roomRequest,
+      requiredRoomTypes: normaliseNames(parseStringArray(lesson.requiredRoomTypes)),
+      lessonRequiredFeatures: normaliseNames(parseStringArray(lesson.requiredFeatures)),
+      requiresRoom: lesson.requiresRoom,
       requiredFeatures: normaliseNames(
         lesson.shift.requiredFeatures.map((feature) => feature.name),
       ),
@@ -422,6 +465,12 @@ export async function optimizeRoomAllocationAction(): Promise<{
         original.endTime !== lesson.endTime.getTime() ||
         original.enrolledStudents !== lesson.shift.enrolledStudents ||
         original.roomTypeReq !== lesson.shift.roomTypeReq ||
+        original.roomRequest !== lesson.roomRequest ||
+        JSON.stringify(original.requiredRoomTypes) !==
+          JSON.stringify(normaliseNames(parseStringArray(lesson.requiredRoomTypes))) ||
+        JSON.stringify(original.lessonRequiredFeatures) !==
+          JSON.stringify(normaliseNames(parseStringArray(lesson.requiredFeatures))) ||
+        original.requiresRoom !== lesson.requiresRoom ||
         JSON.stringify(original.requiredFeatures) !== JSON.stringify(requiredFeatures);
     });
 
@@ -491,7 +540,10 @@ export async function optimizeRoomAllocationAction(): Promise<{
   return {
     status: result.status,
     assignedCount: updates.filter((update) => update.roomId !== null).length,
-    unassignedCount: updates.filter((update) => update.roomId === null).length,
+    unassignedCount: updates.filter((update) =>
+      update.roomId === null && lessonsById.get(update.lessonId)?.requiresRoom,
+    ).length,
+    notRequiredCount: lessons.filter((lesson) => !lesson.requiresRoom).length,
     changedCount: changedUpdates.length,
   };
 }
