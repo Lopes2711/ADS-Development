@@ -163,6 +163,12 @@ model Lesson {
   // Violações associadas a esta aula
   violations         Violation[] @relation("MainLessonViolations")
   relatedViolations  Violation[] @relation("RelatedLessonViolations")
+
+  @@index([scheduleId, date])
+  @@index([scheduleId, startTime])
+  @@index([scheduleId, professorId, startTime])
+  @@index([scheduleId, roomId, startTime])
+  @@index([scheduleId, shiftId, date])
 }
 
 // ------------------------------------------------------
