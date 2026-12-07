@@ -311,6 +311,31 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
           );
         }
 
+        const firstClassNames = new Set(
+          (first.shift.className ?? '')
+            .split(',')
+            .map((name) => name.trim().toLocaleLowerCase())
+            .filter(Boolean),
+        );
+        const sharesStudentClass = (second.shift.className ?? '')
+          .split(',')
+          .map((name) => name.trim().toLocaleLowerCase())
+          .filter(Boolean)
+          .some((name) => firstClassNames.has(name));
+
+        if (sharesStudentClass) {
+          addViolation(
+            'CLASS_OVERLAP',
+            first,
+            'A turma ' + first.shift.className +
+              ' tem aulas simultâneas em ' + first.shift.course.acronym +
+              ' (' + first.shift.name + ') e ' + second.shift.course.acronym +
+              ' (' + second.shift.name + ').',
+            'ERRO',
+            second,
+          );
+        }
+
         if (
           first.roomId &&
           second.roomId &&
