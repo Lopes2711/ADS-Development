@@ -73,6 +73,13 @@ export async function seedDatabase() {
         severity: 'ERRO',
       },
       {
+        code: 'ROOM_REQUIREMENT_UNMAPPED',
+        name: 'Pedido de Sala por Rever',
+        description: 'O pedido original de sala não foi mapeado para um tipo ou característica reconhecida.',
+        isActive: true,
+        severity: 'AVISO',
+      },
+      {
         code: 'MISSING_ROOM',
         name: 'Sala Não Atribuída',
         description: 'Aula sem sala atribuída — necessita de atribuição.',
