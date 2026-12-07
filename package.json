@@ -7,8 +7,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "postinstall": "prisma skills sync || exit 0",
-    "seed": "node_modules/.bin/jiti prisma/seed.ts"
+    "seed": "jiti prisma/seed.ts",
+    "import:timetable": "jiti scripts/import-timetable.ts",
+    "test:csv": "jiti scripts/tests/csv.test.ts",
+    "test:importer": "jiti scripts/tests/importer-smoke.test.ts"
   },
   "dependencies": {
     "next": "16.4.2",
@@ -25,6 +27,7 @@
     "eslint-config-next": "16.4.2",
     "prisma": "5.22.0",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "jiti": "^2.7.0"
   }
 }

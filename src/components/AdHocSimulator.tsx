@@ -1,13 +1,17 @@
 'use client';
 
-import { useState, useTransition } from 'react';
-import { splitShiftAction, changeProfessorAction } from '@/app/actions';
+import { useEffect, useMemo, useState, useTransition } from 'react';
+import {
+  changeProfessorAction,
+  getLessonsForShiftAction,
+  previewProfessorConflictAction,
+  splitShiftAction,
+} from '@/app/actions/scenarios';
 
 interface ShiftItem {
   id: string;
   name: string;
   enrolledStudents: number;
-  roomTypeReq: string | null;
   courseAcronym: string;
   courseName: string;
 }
@@ -25,319 +29,448 @@ interface LessonItem {
   endTime: string;
   courseAcronym: string;
   shiftName: string;
-  enrolledStudents: number;
   currentProfessorId: string | null;
   currentProfessorName: string | null;
+}
+
+interface ConflictItem {
+  courseAcronym: string;
+  shiftName: string;
+  startTime: string;
+  endTime: string;
 }
 
 interface AdHocSimulatorProps {
   shifts: ShiftItem[];
   professors: ProfessorItem[];
-  lessons: LessonItem[];
 }
 
-export function AdHocSimulator({ shifts, professors, lessons }: AdHocSimulatorProps) {
+function formatDateTime(value: string): string {
+  return new Date(value).toLocaleString('pt-PT', {
+    timeZone: 'UTC',
+    dateStyle: 'short',
+    timeStyle: 'short',
+  });
+}
+
+export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
   const [isPending, startTransition] = useTransition();
-
-  // Tab state: 'split' | 'professor'
+  const [feedback, setFeedback] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'split' | 'professor'>('split');
-
-  // Split state
+  const [shiftSearch, setShiftSearch] = useState('');
   const [selectedShiftId, setSelectedShiftId] = useState<string>(shifts[0]?.id || '');
+  const [selectedLessonId, setSelectedLessonId] = useState('');
+  const [selectedProfId, setSelectedProfId] = useState('');
+  const [lessonsForShift, setLessonsForShift] = useState<LessonItem[]>([]);
+  const [loadedShiftId, setLoadedShiftId] = useState<string | null>(null);
+  const [lessonLoadError, setLessonLoadError] = useState<{ shiftId: string; message: string } | null>(null);
+  const [conflictResult, setConflictResult] = useState<{ key: string; conflicts: ConflictItem[] } | null>(null);
+  const [previewError, setPreviewError] = useState<{ key: string; message: string } | null>(null);
 
-  // Professor change state
-  const [selectedLessonId, setSelectedLessonId] = useState<string>(lessons[0]?.id || '');
-  const [selectedProfId, setSelectedProfId] = useState<string>('');
+  const selectedShift = shifts.find((shift) => shift.id === selectedShiftId);
+  const selectedLesson = lessonsForShift.find((lesson) => lesson.id === selectedLessonId);
+  const targetProfessor = professors.find((professor) => professor.id === selectedProfId);
 
-  const selectedShift = shifts.find((s) => s.id === selectedShiftId);
-  const selectedLesson = lessons.find((l) => l.id === selectedLessonId);
+  const filteredShifts = useMemo(() => {
+    const query = shiftSearch.trim().toLocaleLowerCase();
+    const matching = query
+      ? shifts.filter((shift) =>
+          (shift.courseAcronym + ' ' + shift.courseName + ' ' + shift.name)
+            .toLocaleLowerCase()
+            .includes(query),
+        )
+      : shifts;
+    return matching.slice(0, 100);
+  }, [shifts, shiftSearch]);
 
-  // Análise de Impacto de Mudança de Professor:
-  // Verifica se o professor selecionado tem aulas em simultâneo com a aula selecionada
-  const targetProfId = selectedProfId || selectedLesson?.currentProfessorId;
-  const targetProf = professors.find((p) => p.id === targetProfId);
+  useEffect(() => {
+    if (activeTab !== 'professor' || !selectedShiftId) return;
 
-  let professorConflict: LessonItem | null = null;
-  if (selectedLesson && targetProfId) {
-    const lStart = new Date(selectedLesson.startTime).getTime();
-    const lEnd = new Date(selectedLesson.endTime).getTime();
+    let cancelled = false;
 
-    for (const other of lessons) {
-      if (other.id === selectedLesson.id) continue;
-      if (other.currentProfessorId === targetProfId) {
-        const oStart = new Date(other.startTime).getTime();
-        const oEnd = new Date(other.endTime).getTime();
-        if (lStart < oEnd && oStart < lEnd) {
-          professorConflict = other;
-          break;
+    getLessonsForShiftAction(selectedShiftId)
+      .then((result) => {
+        if (cancelled) return;
+        setLessonsForShift(result);
+        setSelectedLessonId(result[0]?.id ?? '');
+        setSelectedProfId(result[0]?.currentProfessorId ?? '');
+        setLessonLoadError(null);
+        setLoadedShiftId(selectedShiftId);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setLessonLoadError({
+          shiftId: selectedShiftId,
+          message: error instanceof Error
+            ? error.message
+            : 'Não foi possível carregar as aulas deste turno.',
+        });
+        setLoadedShiftId(selectedShiftId);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, selectedShiftId]);
+
+  const conflictKey = activeTab === 'professor' && selectedLessonId && selectedProfId
+    ? selectedLessonId + ':' + selectedProfId
+    : '';
+
+  useEffect(() => {
+    if (!conflictKey) return;
+
+    let cancelled = false;
+    const [lessonId, professorId] = conflictKey.split(':');
+
+    previewProfessorConflictAction(lessonId, professorId)
+      .then((result) => {
+        if (!cancelled) {
+          setConflictResult({ key: conflictKey, conflicts: result.conflicts });
         }
-      }
-    }
-  }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setPreviewError({
+            key: conflictKey,
+            message: error instanceof Error
+              ? error.message
+              : 'Não foi possível avaliar as sobreposições.',
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [conflictKey]);
+
+  const isLoadingLessons = activeTab === 'professor' && loadedShiftId !== selectedShiftId;
+  const currentLessonLoadError = lessonLoadError?.shiftId === selectedShiftId
+    ? lessonLoadError.message
+    : null;
+  const isCheckingConflicts = Boolean(
+    conflictKey &&
+    conflictResult?.key !== conflictKey &&
+    previewError?.key !== conflictKey,
+  );
+  const currentPreviewError = previewError?.key === conflictKey
+    ? previewError.message
+    : null;
+  const currentConflicts = conflictResult?.key === conflictKey
+    ? conflictResult.conflicts
+    : null;
 
   const handleSplitShift = () => {
     if (!selectedShiftId) return;
+    setFeedback(null);
     startTransition(async () => {
-      await splitShiftAction(selectedShiftId);
+      try {
+        const scenarioId = await splitShiftAction(selectedShiftId);
+        setFeedback(
+          'Simulação criada (' + scenarioId.slice(0, 8) +
+            '). O horário oficial não foi alterado. Consulta o impacto na secção de cenários.',
+        );
+      } catch (error) {
+        setFeedback(error instanceof Error ? error.message : 'Não foi possível criar a simulação.');
+      }
     });
   };
 
   const handleChangeProfessor = () => {
     if (!selectedLessonId || !selectedProfId) return;
+    setFeedback(null);
     startTransition(async () => {
-      await changeProfessorAction(selectedLessonId, selectedProfId);
+      try {
+        const scenarioId = await changeProfessorAction(selectedLessonId, selectedProfId);
+        setFeedback(
+          'Simulação criada (' + scenarioId.slice(0, 8) +
+            '). O horário oficial não foi alterado. Consulta o impacto na secção de cenários.',
+        );
+      } catch (error) {
+        setFeedback(error instanceof Error ? error.message : 'Não foi possível criar a simulação.');
+      }
     });
+  };
+
+  const handleShiftChange = (shiftId: string) => {
+    setSelectedShiftId(shiftId);
+    setSelectedLessonId('');
+    setSelectedProfId('');
+    setFeedback(null);
   };
 
   return (
     <div className="space-y-6">
-      {/* Tabs */}
       <div className="flex border-b border-slate-200 gap-2">
         <button
+          type="button"
           onClick={() => setActiveTab('split')}
-          className={`py-3 px-4 font-semibold text-sm border-b-2 transition cursor-pointer flex items-center gap-2 ${
-            activeTab === 'split'
+          aria-pressed={activeTab === 'split'}
+          className={'py-3 px-4 font-semibold text-sm border-b-2 transition cursor-pointer flex items-center gap-2 ' +
+            (activeTab === 'split'
               ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
+              : 'border-transparent text-slate-500 hover:text-slate-800')}
         >
-          <span>✂️</span>
-          <span>Desdobramento de Turma / Turno</span>
+          <span>Dividir turno</span>
         </button>
 
         <button
+          type="button"
           onClick={() => setActiveTab('professor')}
-          className={`py-3 px-4 font-semibold text-sm border-b-2 transition cursor-pointer flex items-center gap-2 ${
-            activeTab === 'professor'
+          aria-pressed={activeTab === 'professor'}
+          className={'py-3 px-4 font-semibold text-sm border-b-2 transition cursor-pointer flex items-center gap-2 ' +
+            (activeTab === 'professor'
               ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
+              : 'border-transparent text-slate-500 hover:text-slate-800')}
         >
-          <span>👨‍🏫</span>
-          <span>Mudança de Docente de uma UC</span>
+          <span>Mudar docente</span>
         </button>
       </div>
 
-      {/* Tab 1: Desdobramento de Turno */}
       {activeTab === 'split' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
+        <div className="max-w-2xl">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
             <div>
-              <h3 className="font-bold text-slate-900 text-base">
-                1. Selecionar Turno com Excesso de Inscritos
-              </h3>
+              <h3 className="text-base font-semibold text-slate-950">Escolher turno</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Turnos com mais de 40 alunos excedem a capacidade de laboratórios de informática do ISCTE.
+                Divide os alunos inscritos em dois grupos de dimensão semelhante.
               </p>
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-semibold text-slate-700 block">
-                Escolher Turno para Desdobrar:
+              <label htmlFor="split-shift-search" className="text-xs font-semibold text-slate-700 block">
+                Procurar unidade curricular ou turno
+              </label>
+              <input
+                id="split-shift-search"
+                value={shiftSearch}
+                onChange={(event) => setShiftSearch(event.target.value)}
+                placeholder="Ex.: ADS, 01789TP01…"
+                className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900"
+              />
+              <label htmlFor="split-shift" className="text-xs font-semibold text-slate-700 block">
+                Turno para desdobrar
               </label>
               <select
+                id="split-shift"
                 value={selectedShiftId}
-                onChange={(e) => setSelectedShiftId(e.target.value)}
-                className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900 focus:ring-2 focus:ring-blue-500"
+                onChange={(event) => handleShiftChange(event.target.value)}
+                className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900"
               >
-                {shifts.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.courseAcronym} &bull; {s.name} ({s.enrolledStudents} alunos) {s.roomTypeReq ? `[${s.roomTypeReq}]` : ''}
+                {filteredShifts.map((shift) => (
+                  <option key={shift.id} value={shift.id}>
+                    {shift.courseAcronym} • {shift.name} ({shift.enrolledStudents} alunos)
                   </option>
                 ))}
               </select>
+              {filteredShifts.length === 0 && (
+                <p className="text-xs text-slate-500">Não foram encontrados turnos com esse texto.</p>
+              )}
+              {filteredShifts.length === 100 && (
+                <p className="text-[11px] text-slate-500">A mostrar os primeiros 100 resultados. Refina a pesquisa para encontrar outro turno.</p>
+              )}
             </div>
 
             {selectedShift && (
               <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-2 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Unidade Curricular:</span>
-                  <span className="font-semibold text-slate-800">{selectedShift.courseName} ({selectedShift.courseAcronym})</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Alunos Atualmente Inscritos:</span>
-                  <span className={`font-bold ${selectedShift.enrolledStudents > 40 ? 'text-rose-600' : 'text-slate-800'}`}>
-                    {selectedShift.enrolledStudents} alunos
+                <div className="flex justify-between gap-3">
+                  <span className="text-slate-500">Unidade curricular</span>
+                  <span className="font-semibold text-slate-800 text-right">
+                    {selectedShift.courseName} ({selectedShift.courseAcronym})
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Tipo de Sala Exigido:</span>
-                  <span className="font-medium text-slate-800">{selectedShift.roomTypeReq || 'Qualquer'}</span>
+                  <span className="text-slate-500">Alunos inscritos</span>
+                  <span className="font-bold text-slate-800">{selectedShift.enrolledStudents}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Grupo A</span>
+                  <span className="font-medium text-slate-800">
+                    {Math.ceil(selectedShift.enrolledStudents / 2)} alunos
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Grupo B</span>
+                  <span className="font-medium text-slate-800">
+                    {Math.floor(selectedShift.enrolledStudents / 2)} alunos
+                  </span>
                 </div>
               </div>
             )}
 
             <button
+              type="button"
               onClick={handleSplitShift}
               disabled={isPending || !selectedShift}
-              className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm transition shadow-sm cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+              className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm transition cursor-pointer disabled:opacity-50"
             >
-              <span>{isPending ? 'A processar desdobramento...' : '✂️ Confirmar Desdobramento do Turno'}</span>
+              {isPending ? 'A criar simulação…' : 'Criar simulação'}
             </button>
           </div>
 
-          {/* Análise de Impacto do Desdobramento */}
-          <div className="bg-gradient-to-br from-slate-900 to-slate-800 text-white p-6 rounded-xl border border-slate-700 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base text-white flex items-center gap-2">
-                <span>📊</span> Avaliação de Impacto da Mudança
-              </h3>
-              <span className="text-[11px] px-2 py-0.5 rounded bg-blue-500/30 text-blue-300 border border-blue-400/30 font-semibold">
-                Requisito 8
-              </span>
+          <p className="mt-3 text-xs leading-5 text-slate-500">
+            As aulas dos dois grupos começam no mesmo horário. Depois da criação, podes avaliar conflitos e procurar um novo período para o grupo B.
+          </p>
+        </div>
+      )}
+
+      {activeTab === 'professor' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
+            <div>
+              <h3 className="text-base font-semibold text-slate-950">Escolher aula e docente</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                As aulas são carregadas apenas para o turno selecionado.
+              </p>
             </div>
 
-            <p className="text-xs text-slate-300 leading-relaxed">
-              O sistema calcula em tempo real o impacto pedagógico e espacial do desdobramento de turmas:
+            {shifts.length === 0 ? (
+              <p className="text-sm text-slate-500">Não existem turnos no horário oficial.</p>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <label htmlFor="professor-shift" className="text-xs font-semibold text-slate-700 block">
+                    Turno da aula
+                  </label>
+                  <select
+                    id="professor-shift"
+                    value={selectedShiftId}
+                    onChange={(event) => handleShiftChange(event.target.value)}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900"
+                  >
+                    {shifts.map((shift) => (
+                      <option key={shift.id} value={shift.id}>
+                        {shift.courseAcronym} • {shift.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-2">
+                  <label htmlFor="professor-lesson" className="text-xs font-semibold text-slate-700 block">
+                    Aula a modificar
+                  </label>
+                  <select
+                    id="professor-lesson"
+                    value={selectedLessonId}
+                    onChange={(event) => {
+                      setSelectedLessonId(event.target.value);
+                      const lesson = lessonsForShift.find((item) => item.id === event.target.value);
+                      setSelectedProfId(lesson?.currentProfessorId ?? '');
+                    }}
+                    disabled={isLoadingLessons || lessonsForShift.length === 0}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900 disabled:opacity-50"
+                  >
+                    {lessonsForShift.map((lesson) => (
+                      <option key={lesson.id} value={lesson.id}>
+                        {formatDateTime(lesson.startTime)}–{new Date(lesson.endTime).toLocaleTimeString('pt-PT', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit' })}
+                        {' · '}
+                        {lesson.currentProfessorName ?? 'Docente não atribuído'}
+                      </option>
+                    ))}
+                  </select>
+                  {isLoadingLessons && <p className="text-xs text-slate-500">A carregar aulas…</p>}
+                  {currentLessonLoadError && (
+                    <p className="text-xs text-rose-700">{currentLessonLoadError}</p>
+                  )}
+                  {!isLoadingLessons && lessonsForShift.length === 0 && (
+                    <p className="text-xs text-slate-500">Não existem aulas neste turno.</p>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <label htmlFor="new-professor" className="text-xs font-semibold text-slate-700 block">
+                    Novo docente
+                  </label>
+                  <select
+                    id="new-professor"
+                    value={selectedProfId}
+                    onChange={(event) => setSelectedProfId(event.target.value)}
+                    disabled={professors.length === 0}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900 disabled:opacity-50"
+                  >
+                    <option value="">Selecione um docente…</option>
+                    {professors.map((professor) => (
+                      <option key={professor.id} value={professor.id}>
+                        {professor.name} ({professor.email})
+                      </option>
+                    ))}
+                  </select>
+                  {professors.length === 0 && (
+                    <p className="text-xs text-amber-700">
+                      Este horário não tem docentes associados às aulas. A origem CSV não contém essa informação.
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={handleChangeProfessor}
+              disabled={isPending || !selectedLessonId || !selectedProfId || professors.length === 0}
+              className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm transition cursor-pointer disabled:opacity-50"
+            >
+              {isPending ? 'A criar simulação…' : 'Criar simulação'}
+            </button>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 text-slate-900 space-y-4">
+            <h3 className="text-base font-semibold text-slate-950">Conflitos com o novo docente</h3>
+            <p className="text-xs text-slate-600">
+              Verifica se o docente já tem outra aula no mesmo período.
             </p>
 
-            {selectedShift ? (
-              <div className="space-y-3 pt-2 text-xs">
-                <div className="p-3 rounded-lg bg-slate-800/80 border border-slate-700 flex items-start gap-3">
-                  <span className="text-base text-rose-400">🔴</span>
-                  <div>
-                    <span className="font-semibold text-rose-300">Cenário Atual (Sem desdobrar):</span>
-                    <p className="text-slate-300 text-[11px] mt-0.5">
-                      {selectedShift.name} com {selectedShift.enrolledStudents} alunos. Excede a lotação máxima dos laboratórios (36-40 lug.), gerando erro crítico ou impedindo alocação.
-                    </p>
+            {isCheckingConflicts ? (
+              <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                A verificar sobreposições…
+              </div>
+            ) : currentPreviewError ? (
+              <div className="p-4 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                {currentPreviewError}
+              </div>
+            ) : !selectedProfId || !selectedLesson ? (
+              <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-500">
+                Seleciona uma aula e um docente para consultar o impacto.
+              </div>
+            ) : currentConflicts && currentConflicts.length > 0 ? (
+              <div className="p-4 rounded-lg bg-rose-50 border border-rose-200 space-y-2">
+                <p className="text-sm font-bold text-rose-800">
+                  {currentConflicts.length} sobreposição(ões) detetada(s)
+                </p>
+                {currentConflicts.map((conflict, index) => (
+                  <div key={index} className="text-xs text-rose-700">
+                    {conflict.courseAcronym} ({conflict.shiftName}) — {formatDateTime(conflict.startTime)}
+                    {'–'}
+                    {new Date(conflict.endTime).toLocaleTimeString('pt-PT', {
+                      timeZone: 'UTC',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
                   </div>
-                </div>
-
-                <div className="p-3 rounded-lg bg-emerald-950/60 border border-emerald-800/80 flex items-start gap-3">
-                  <span className="text-base text-emerald-400">🟢</span>
-                  <div>
-                    <span className="font-semibold text-emerald-300">Cenário Após Desdobramento:</span>
-                    <p className="text-emerald-100 text-[11px] mt-0.5">
-                      Criação de {selectedShift.name}-A ({Math.ceil(selectedShift.enrolledStudents / 2)} alunos) e {selectedShift.name}-B ({selectedShift.enrolledStudents - Math.ceil(selectedShift.enrolledStudents / 2)} alunos).
-                      Ambos passam a caber perfeitamente nos Laboratórios disponíveis!
-                    </p>
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-lg bg-blue-950/60 border border-blue-800/80 text-[11px] text-blue-200">
-                  <span className="font-semibold text-white">Impacto na Qualidade Global:</span> Redução de sobrelotação, eliminação de 1 violação crítica de capacidade e melhor rácio docente/aluno.
-                </div>
+                ))}
+              </div>
+            ) : currentConflicts && targetProfessor ? (
+              <div className="p-4 rounded-lg bg-emerald-50 border border-emerald-200 space-y-1">
+                <p className="text-sm font-bold text-emerald-800">Sem sobreposições existentes</p>
+                <p className="text-xs text-emerald-700">
+                  Não foram encontradas outras aulas simultâneas atribuídas a {targetProfessor.name}.
+                </p>
               </div>
             ) : null}
           </div>
         </div>
       )}
 
-      {/* Tab 2: Mudança de Docente */}
-      {activeTab === 'professor' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
-            <div>
-              <h3 className="font-bold text-slate-900 text-base">
-                1. Selecionar Aula e Novo Docente
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Permite atribuir ou substituir o professor responsável por uma aula específica.
-              </p>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">
-                  Aula a Modificar:
-                </label>
-                <select
-                  value={selectedLessonId}
-                  onChange={(e) => {
-                    setSelectedLessonId(e.target.value);
-                    const l = lessons.find((x) => x.id === e.target.value);
-                    if (l) setSelectedProfId(l.currentProfessorId || '');
-                  }}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900 focus:ring-2 focus:ring-blue-500"
-                >
-                  {lessons.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.courseAcronym} ({l.shiftName}) &bull; Docente atual: {l.currentProfessorName || 'Nenhum'}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">
-                  Novo Docente a Designar:
-                </label>
-                <select
-                  value={selectedProfId}
-                  onChange={(e) => setSelectedProfId(e.target.value)}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900 focus:ring-2 focus:ring-blue-500"
-                >
-                  <option value="">Selecione um docente...</option>
-                  {professors.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.email})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <button
-              onClick={handleChangeProfessor}
-              disabled={isPending || !selectedLessonId || !selectedProfId}
-              className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm transition shadow-sm cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              <span>{isPending ? 'A atualizar docente...' : '💾 Gravar Mudança de Professor'}</span>
-            </button>
-          </div>
-
-          {/* Análise de Impacto da Mudança de Docente */}
-          <div className="bg-gradient-to-br from-slate-900 to-slate-800 text-white p-6 rounded-xl border border-slate-700 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-base text-white flex items-center gap-2">
-                <span>⚡</span> Avaliação de Conflitos & Sobreposição
-              </h3>
-              <span className="text-[11px] px-2 py-0.5 rounded bg-blue-500/30 text-blue-300 border border-blue-400/30 font-semibold">
-                Impacto no Horário
-              </span>
-            </div>
-
-            <p className="text-xs text-slate-300 leading-relaxed">
-              O motor valida instantaneamente se a troca de docente gera sobreposição de horários para o professor selecionado.
-            </p>
-
-            <div className="space-y-3 pt-2 text-xs">
-              {professorConflict ? (
-                <div className="p-4 rounded-lg bg-rose-950/80 border border-rose-800 space-y-1.5">
-                  <div className="flex items-center gap-2 text-rose-400 font-bold">
-                    <span>⛔</span>
-                    <span>ALERTA DE SOBREPOSIÇÃO DETETADO!</span>
-                  </div>
-                  <p className="text-rose-200 text-xs">
-                    Se atribuir <strong>{targetProf?.name}</strong> a esta aula, o docente ficará com duas aulas em simultâneo no mesmo horário:
-                  </p>
-                  <div className="p-2 bg-rose-900/60 rounded text-[11px] font-mono text-rose-100 mt-2">
-                    Conflito com: {professorConflict.courseAcronym} ({professorConflict.shiftName})
-                  </div>
-                  <p className="text-rose-300 text-[10px] mt-1 font-semibold">
-                    Impacto: Esta mudança violará a regra PROFESSOR_OVERLAP!
-                  </p>
-                </div>
-              ) : targetProf ? (
-                <div className="p-4 rounded-lg bg-emerald-950/60 border border-emerald-800/80 space-y-1.5">
-                  <div className="flex items-center gap-2 text-emerald-400 font-bold">
-                    <span>✅</span>
-                    <span>SEM SOBREPOSIÇÕES PARA O DOCENTE</span>
-                  </div>
-                  <p className="text-emerald-200 text-xs">
-                    <strong>{targetProf.name}</strong> encontra-se totalmente livre no intervalo desta aula.
-                  </p>
-                  <p className="text-emerald-300 text-[10px] mt-1">
-                    Impacto: Não são introduzidas novas violações de horário no sistema.
-                  </p>
-                </div>
-              ) : (
-                <div className="p-4 rounded-lg bg-slate-800 border border-slate-700 text-slate-400 text-xs">
-                  Selecione um professor para simular e verificar a existência de sobreposições em tempo real.
-                </div>
-              )}
-            </div>
-          </div>
+      {feedback && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900"
+        >
+          {feedback}
+          <a href="#cenarios" className="ml-2 font-semibold underline">Ver cenários</a>
         </div>
       )}
     </div>
