@@ -1,11 +1,15 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { optimizeSplitShiftScenarioAction } from '@/app/actions';
+import {
+  optimizeScenarioLessonTimeAction,
+  optimizeSplitShiftScenarioAction,
+} from '@/app/actions';
 
 interface ScenarioRepairButtonProps {
   scheduleId: string;
-  shiftId: string;
+  shiftId?: string;
+  lessonId?: string;
   shiftName: string;
 }
 
@@ -23,6 +27,7 @@ function formatDelta(deltaMinutes: number): string {
 export function ScenarioRepairButton({
   scheduleId,
   shiftId,
+  lessonId,
   shiftName,
 }: ScenarioRepairButtonProps) {
   const [isPending, startTransition] = useTransition();
@@ -35,17 +40,28 @@ export function ScenarioRepairButton({
 
     startTransition(async () => {
       try {
-        const result = await optimizeSplitShiftScenarioAction(scheduleId, shiftId);
+        const result = shiftId
+          ? await optimizeSplitShiftScenarioAction(scheduleId, shiftId)
+          : lessonId
+            ? await optimizeScenarioLessonTimeAction(scheduleId, lessonId)
+            : null;
+
+        if (!result) {
+          throw new Error('Não foi indicada uma aula ou um grupo para otimizar.');
+        }
+
         const change = formatDelta(result.deltaMinutes);
-        const improvement =
-          result.afterViolations - result.beforeViolations;
+        const difference = result.afterViolations - result.beforeViolations;
+        const targetLabel = shiftId
+          ? 'Grupo ' + shiftName
+          : 'Aula ' + shiftName;
 
         let message =
-          shiftName + ': ' + change + ' aplicado a ' +
-          result.movedLessons.toLocaleString('pt-PT') + ' aulas. ' +
+          targetLabel + ': ' + change + ' aplicado a ' +
+          result.movedLessons.toLocaleString('pt-PT') + ' ocorrência(s). ' +
           'Violações: ' + result.beforeViolations.toLocaleString('pt-PT') +
           ' → ' + result.afterViolations.toLocaleString('pt-PT') +
-          ' (' + (improvement > 0 ? '+' : '') + improvement.toLocaleString('pt-PT') + ').';
+          ' (' + (difference > 0 ? '+' : '') + difference.toLocaleString('pt-PT') + ').';
 
         if (result.roomOptimization) {
           message +=
@@ -65,7 +81,7 @@ export function ScenarioRepairButton({
         setFeedback(
           error instanceof Error
             ? error.message
-            : 'Não foi possível otimizar o período do grupo.',
+            : 'Não foi possível otimizar o período.',
         );
       }
     });
@@ -79,7 +95,11 @@ export function ScenarioRepairButton({
         disabled={isPending}
         className="rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-blue-800 disabled:cursor-wait disabled:opacity-60"
       >
-        {isPending ? 'A procurar melhor período…' : 'Otimizar período do grupo B'}
+        {isPending
+          ? 'A procurar melhor período…'
+          : shiftId
+            ? 'Otimizar período do grupo B'
+            : 'Otimizar horário desta aula'}
       </button>
       {feedback && (
         <p
