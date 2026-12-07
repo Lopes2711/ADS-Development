@@ -62,10 +62,10 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
   const [selectedLessonId, setSelectedLessonId] = useState('');
   const [selectedProfId, setSelectedProfId] = useState('');
   const [lessonsForShift, setLessonsForShift] = useState<LessonItem[]>([]);
-  const [isLoadingLessons, setIsLoadingLessons] = useState(false);
-  const [conflicts, setConflicts] = useState<ConflictItem[] | null>(null);
-  const [isCheckingConflicts, setIsCheckingConflicts] = useState(false);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [loadedShiftId, setLoadedShiftId] = useState<string | null>(null);
+  const [lessonLoadError, setLessonLoadError] = useState<{ shiftId: string; message: string } | null>(null);
+  const [conflictResult, setConflictResult] = useState<{ key: string; conflicts: ConflictItem[] } | null>(null);
+  const [previewError, setPreviewError] = useState<{ key: string; message: string } | null>(null);
 
   const selectedShift = shifts.find((shift) => shift.id === selectedShiftId);
   const selectedLesson = lessonsForShift.find((lesson) => lesson.id === selectedLessonId);
@@ -87,12 +87,6 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
     if (activeTab !== 'professor' || !selectedShiftId) return;
 
     let cancelled = false;
-    setIsLoadingLessons(true);
-    setLessonsForShift([]);
-    setSelectedLessonId('');
-    setSelectedProfId('');
-    setConflicts(null);
-    setPreviewError(null);
 
     getLessonsForShiftAction(selectedShiftId)
       .then((result) => {
@@ -100,15 +94,18 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
         setLessonsForShift(result);
         setSelectedLessonId(result[0]?.id ?? '');
         setSelectedProfId(result[0]?.currentProfessorId ?? '');
+        setLessonLoadError(null);
+        setLoadedShiftId(selectedShiftId);
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setPreviewError(
-          error instanceof Error ? error.message : 'Não foi possível carregar as aulas deste turno.',
-        );
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoadingLessons(false);
+        setLessonLoadError({
+          shiftId: selectedShiftId,
+          message: error instanceof Error
+            ? error.message
+            : 'Não foi possível carregar as aulas deste turno.',
+        });
+        setLoadedShiftId(selectedShiftId);
       });
 
     return () => {
@@ -116,41 +113,53 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
     };
   }, [activeTab, selectedShiftId]);
 
+  const conflictKey = activeTab === 'professor' && selectedLessonId && selectedProfId
+    ? selectedLessonId + ':' + selectedProfId
+    : '';
+
   useEffect(() => {
-    if (
-      activeTab !== 'professor' ||
-      !selectedLessonId ||
-      !selectedProfId
-    ) {
-      setConflicts(null);
-      setIsCheckingConflicts(false);
-      return;
-    }
+    if (!conflictKey) return;
 
     let cancelled = false;
-    setIsCheckingConflicts(true);
-    setPreviewError(null);
+    const [lessonId, professorId] = conflictKey.split(':');
 
-    previewProfessorConflictAction(selectedLessonId, selectedProfId)
+    previewProfessorConflictAction(lessonId, professorId)
       .then((result) => {
-        if (!cancelled) setConflicts(result.conflicts);
+        if (!cancelled) {
+          setConflictResult({ key: conflictKey, conflicts: result.conflicts });
+        }
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          setPreviewError(
-            error instanceof Error ? error.message : 'Não foi possível avaliar as sobreposições.',
-          );
-          setConflicts(null);
+          setPreviewError({
+            key: conflictKey,
+            message: error instanceof Error
+              ? error.message
+              : 'Não foi possível avaliar as sobreposições.',
+          });
         }
-      })
-      .finally(() => {
-        if (!cancelled) setIsCheckingConflicts(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [activeTab, selectedLessonId, selectedProfId]);
+  }, [conflictKey]);
+
+  const isLoadingLessons = activeTab === 'professor' && loadedShiftId !== selectedShiftId;
+  const currentLessonLoadError = lessonLoadError?.shiftId === selectedShiftId
+    ? lessonLoadError.message
+    : null;
+  const isCheckingConflicts = Boolean(
+    conflictKey &&
+    conflictResult?.key !== conflictKey &&
+    previewError?.key !== conflictKey,
+  );
+  const currentPreviewError = previewError?.key === conflictKey
+    ? previewError.message
+    : null;
+  const currentConflicts = conflictResult?.key === conflictKey
+    ? conflictResult.conflicts
+    : null;
 
   const handleSplitShift = () => {
     if (!selectedShiftId) return;
@@ -186,6 +195,8 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
 
   const handleShiftChange = (shiftId: string) => {
     setSelectedShiftId(shiftId);
+    setSelectedLessonId('');
+    setSelectedProfId('');
     setFeedback(null);
   };
 
@@ -394,6 +405,9 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
                     ))}
                   </select>
                   {isLoadingLessons && <p className="text-xs text-slate-500">A carregar aulas…</p>}
+                  {currentLessonLoadError && (
+                    <p className="text-xs text-rose-700">{currentLessonLoadError}</p>
+                  )}
                   {!isLoadingLessons && lessonsForShift.length === 0 && (
                     <p className="text-xs text-slate-500">Não existem aulas neste turno.</p>
                   )}
@@ -447,20 +461,20 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
               <div className="p-4 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-300">
                 A verificar sobreposições…
               </div>
-            ) : previewError ? (
+            ) : currentPreviewError ? (
               <div className="p-4 rounded-lg bg-rose-950/60 border border-rose-800 text-xs text-rose-200">
-                {previewError}
+                {currentPreviewError}
               </div>
             ) : !selectedProfId || !selectedLesson ? (
               <div className="p-4 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-400">
                 Seleciona uma aula e um docente para consultar o impacto.
               </div>
-            ) : conflicts && conflicts.length > 0 ? (
+            ) : currentConflicts && currentConflicts.length > 0 ? (
               <div className="p-4 rounded-lg bg-rose-950/60 border border-rose-800 space-y-2">
                 <p className="text-sm font-bold text-rose-300">
-                  {conflicts.length} sobreposição(ões) detetada(s)
+                  {currentConflicts.length} sobreposição(ões) detetada(s)
                 </p>
-                {conflicts.map((conflict, index) => (
+                {currentConflicts.map((conflict, index) => (
                   <div key={index} className="text-xs text-rose-100">
                     {conflict.courseAcronym} ({conflict.shiftName}) — {formatDateTime(conflict.startTime)}
                     {'–'}
@@ -472,7 +486,7 @@ export function AdHocSimulator({ shifts, professors }: AdHocSimulatorProps) {
                   </div>
                 ))}
               </div>
-            ) : conflicts && targetProfessor ? (
+            ) : currentConflicts && targetProfessor ? (
               <div className="p-4 rounded-lg bg-emerald-950/60 border border-emerald-800/80 space-y-1">
                 <p className="text-sm font-bold text-emerald-300">Sem sobreposições existentes</p>
                 <p className="text-xs text-emerald-100">
