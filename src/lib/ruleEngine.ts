@@ -132,11 +132,13 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
         continue;
       }
 
-      if (lesson.room.capacity < lesson.shift.enrolledStudents) {
+      const assignedRoom = lesson.room;
+
+      if (assignedRoom.capacity < lesson.shift.enrolledStudents) {
         addViolation(
           'ROOM_CAPACITY',
           lesson,
-          'A sala ' + lesson.room.name + ' tem ' + lesson.room.capacity +
+          'A sala ' + assignedRoom.name + ' tem ' + assignedRoom.capacity +
             ' lugares, mas o turno ' + lesson.shift.name + ' tem ' +
             lesson.shift.enrolledStudents + ' alunos inscritos.',
           'ERRO',
@@ -152,15 +154,15 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
         effectiveRoomTypes.length > 0 &&
         !effectiveRoomTypes.some(
           (type) => type.trim().toLocaleLowerCase() ===
-            lesson.room.type.trim().toLocaleLowerCase(),
+            assignedRoom.type.trim().toLocaleLowerCase(),
         )
       ) {
         addViolation(
           'ROOM_TYPE',
           lesson,
           'A aula requer um dos tipos de sala "' + effectiveRoomTypes.join('", "') +
-            '", mas está alocada à sala ' + lesson.room.name +
-            ' do tipo "' + lesson.room.type + '".',
+            '", mas está alocada à sala ' + assignedRoom.name +
+            ' do tipo "' + assignedRoom.type + '".',
           'AVISO',
         );
       }
@@ -170,7 +172,7 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
         ? lessonRequiredFeatures
         : lesson.shift.requiredFeatures.map((feature) => feature.name);
       const availableFeatureNames = new Set(
-        lesson.room.features.map((feature) => feature.name.trim().toLocaleLowerCase()),
+        assignedRoom.features.map((feature) => feature.name.trim().toLocaleLowerCase()),
       );
       const missingFeatures = effectiveRequiredFeatures.filter(
         (feature) => !availableFeatureNames.has(feature.trim().toLocaleLowerCase()),
@@ -180,7 +182,7 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
         addViolation(
           'ROOM_FEATURE_MISSING',
           lesson,
-          'A sala ' + lesson.room.name + ' não possui as características obrigatórias: ' +
+          'A sala ' + assignedRoom.name + ' não possui as características obrigatórias: ' +
             missingFeatures.join(', ') + '.',
           'ERRO',
         );
