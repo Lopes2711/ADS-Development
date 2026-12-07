@@ -10,13 +10,15 @@ export default async function HomePage() {
     orderBy: { createdAt: 'asc' },
   });
 
-  const [lessonsCount, coursesCount, roomsCount, rulesCount, violations] = await Promise.all([
+  const [lessonsCount, coursesCount, roomsCount, violationsCount, violations] = await Promise.all([
     mainSchedule
       ? prisma.lesson.count({ where: { scheduleId: mainSchedule.id } })
       : Promise.resolve(0),
     prisma.course.count(),
     prisma.room.count(),
-    prisma.rule.count(),
+    mainSchedule
+      ? prisma.violation.count({ where: { scheduleId: mainSchedule.id } })
+      : Promise.resolve(0),
     mainSchedule
       ? prisma.violation.findMany({
           where: { scheduleId: mainSchedule.id },
@@ -30,6 +32,7 @@ export default async function HomePage() {
             },
           },
           orderBy: { severity: 'asc' },
+          take: 10,
         })
       : Promise.resolve([]),
   ]);
@@ -59,7 +62,7 @@ export default async function HomePage() {
         </div>
         <div className="bg-white p-4 rounded-lg border border-slate-200">
           <div className="text-xs uppercase font-medium text-slate-500">Violações no horário oficial</div>
-          <div className="text-2xl font-bold text-rose-600 mt-1">{violations.length}</div>
+          <div className="text-2xl font-bold text-rose-600 mt-1">{violationsCount.toLocaleString('pt-PT')}</div>
         </div>
       </div>
 
@@ -87,12 +90,13 @@ export default async function HomePage() {
 
       <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="font-semibold text-slate-900">Violações do Horário Oficial ({violations.length})</h2>
+          <h2 className="font-semibold text-slate-900">Últimas violações do Horário Oficial ({violationsCount.toLocaleString('pt-PT')})</h2>
           <Link href="/regras" className="text-xs text-blue-600 hover:underline">Ver todas &rarr;</Link>
         </div>
-        {violations.length === 0 ? (
+        {violationsCount === 0 ? (
           <p className="text-sm text-slate-500">{mainSchedule ? 'Nenhuma violação detetada no horário oficial.' : 'Ainda não existe um horário oficial. Carrega os dados de demonstração para começar.'}</p>
         ) : (
+          <>
           <ul className="divide-y divide-slate-100 text-sm">
             {violations.map((violation) => (
               <li key={violation.id} className="py-2.5 flex items-start justify-between gap-3">
@@ -110,6 +114,13 @@ export default async function HomePage() {
               </li>
             ))}
           </ul>
+          {violationsCount > violations.length && (
+            <p className="text-xs text-slate-500">
+              A mostrar {violations.length} das {violationsCount.toLocaleString('pt-PT')} violações.{' '}
+              <Link href="/regras" className="text-blue-600 hover:underline">Ver todas</Link>
+            </p>
+          )}
+          </>
         )}
       </div>
     </div>
