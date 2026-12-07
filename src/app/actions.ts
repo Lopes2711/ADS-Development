@@ -141,6 +141,7 @@ export async function splitShiftAction(shiftId: string): Promise<string> {
         data: {
           name: shift.name + '-A',
           type: shift.type,
+          className: shift.className,
           enrolledStudents: studentsA,
           roomTypeReq: shift.roomTypeReq,
           courseId: shift.courseId,
@@ -152,6 +153,7 @@ export async function splitShiftAction(shiftId: string): Promise<string> {
         data: {
           name: shift.name + '-B',
           type: shift.type,
+          className: shift.className,
           enrolledStudents: studentsB,
           roomTypeReq: shift.roomTypeReq,
           courseId: shift.courseId,
