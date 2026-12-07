@@ -1,209 +1,319 @@
 import { prisma } from './prisma';
 
+type Severity = 'ERRO' | 'AVISO';
+
+interface ViolationDraft {
+  lessonId: string;
+  relatedLessonId?: string;
+  ruleCode: string;
+  description: string;
+  severity: Severity;
+  courseAcronym: string;
+  shiftName: string;
+}
+
 export interface EvaluationResult {
+  scheduleId: string;
+  scheduleName: string;
   totalLessons: number;
   totalViolations: number;
   errorsCount: number;
   warningsCount: number;
   violations: {
     lessonId: string;
+    relatedLessonId?: string;
     courseAcronym: string;
     shiftName: string;
     ruleCode: string;
     description: string;
-    severity: 'ERRO' | 'AVISO';
+    severity: Severity;
   }[];
 }
 
+interface EvaluationSummary {
+  totalLessons: number;
+  totalViolations: number;
+  errorsCount: number;
+  warningsCount: number;
+  violations: EvaluationResult['violations'];
+}
+
 /**
- * Motor de Validação de Regras de Horários (Requisito 2 & 8)
- * Avalia o horário atual face às regras ativas na base de dados.
+ * Avalia um horário de forma isolada.
+ *
+ * Quando scheduleId não é indicado, avalia todos os horários existentes.
+ * As violações antigas são substituídas apenas para o horário avaliado.
  */
-export async function evaluateScheduleRules(): Promise<EvaluationResult> {
+export async function evaluateScheduleRules(scheduleId?: string): Promise<EvaluationSummary> {
   const activeRules = await prisma.rule.findMany({
     where: { isActive: true },
   });
+  const ruleMap = new Map(activeRules.map((rule) => [rule.code, rule]));
 
-  const ruleMap = new Map(activeRules.map((r) => [r.code, r]));
-
-  const lessons = await prisma.lesson.findMany({
-    include: {
-      shift: {
-        include: {
-          course: true,
-        },
-      },
-      room: true,
-      professor: true,
-    },
-    orderBy: {
-      startTime: 'asc',
-    },
+  const schedules = await prisma.schedule.findMany({
+    where: scheduleId ? { id: scheduleId } : undefined,
+    orderBy: { createdAt: 'asc' },
   });
 
-  // Limpa violações anteriores na BD antes de reavaliar
-  await prisma.violation.deleteMany({});
-
-  const violationsToInsert: {
-    lessonId: string;
-    ruleCode: string;
-    description: string;
-    severity: 'ERRO' | 'AVISO';
-    courseAcronym: string;
-    shiftName: string;
-  }[] = [];
-
-  for (let i = 0; i < lessons.length; i++) {
-    const l1 = lessons[i];
-    const durationMinutes = (l1.endTime.getTime() - l1.startTime.getTime()) / (1000 * 60);
-
-    // REGRA 1: Duração máxima de 3 horas (180 min) da mesma UC
-    if (ruleMap.has('MAX_3H_CONSECUTIVAS')) {
-      const rule = ruleMap.get('MAX_3H_CONSECUTIVAS')!;
-      let maxMinutes = 180;
-      if (rule.parameters) {
-        try {
-          const parsed = JSON.parse(rule.parameters);
-          if (parsed.maxDurationMinutes) maxMinutes = parsed.maxDurationMinutes;
-        } catch {}
-      }
-
-      if (durationMinutes > maxMinutes) {
-        violationsToInsert.push({
-          lessonId: l1.id,
-          ruleCode: 'MAX_3H_CONSECUTIVAS',
-          description: `A aula tem duração de ${Math.round(durationMinutes / 60)}h (${durationMinutes}min), excedendo o limite máximo regulamentar de ${maxMinutes / 60}h consecutivas para a UC ${l1.shift.course.acronym}.`,
-          severity: 'ERRO',
-          courseAcronym: l1.shift.course.acronym,
-          shiftName: l1.shift.name,
-        });
-      }
-    }
-
-    // REGRA: Sala não alocada (Requisito 4)
-    if (!l1.room) {
-      violationsToInsert.push({
-        lessonId: l1.id,
-        ruleCode: 'MISSING_ROOM',
-        description: `Aula de ${l1.shift.course.acronym} (${l1.shift.name}) ainda não tem sala atribuída (${l1.shift.enrolledStudents} alunos inscritos).`,
-        severity: 'AVISO',
-        courseAcronym: l1.shift.course.acronym,
-        shiftName: l1.shift.name,
-      });
-    } else {
-      // REGRA: Capacidade da Sala
-      if (ruleMap.has('ROOM_CAPACITY')) {
-        if (l1.room.capacity < l1.shift.enrolledStudents) {
-          violationsToInsert.push({
-            lessonId: l1.id,
-            ruleCode: 'ROOM_CAPACITY',
-            description: `A sala ${l1.room.name} tem lotação de ${l1.room.capacity} lugares, insuficiente para os ${l1.shift.enrolledStudents} alunos inscritos no turno ${l1.shift.name}.`,
-            severity: 'ERRO',
-            courseAcronym: l1.shift.course.acronym,
-            shiftName: l1.shift.name,
-          });
-        }
-      }
-
-      // REGRA: Tipo de Sala
-      if (ruleMap.has('ROOM_TYPE') && l1.shift.roomTypeReq) {
-        if (l1.room.type.toLowerCase() !== l1.shift.roomTypeReq.toLowerCase()) {
-          violationsToInsert.push({
-            lessonId: l1.id,
-            ruleCode: 'ROOM_TYPE',
-            description: `A aula requer tipo "${l1.shift.roomTypeReq}", mas está alocada à sala ${l1.room.name} do tipo "${l1.room.type}".`,
-            severity: 'AVISO',
-            courseAcronym: l1.shift.course.acronym,
-            shiftName: l1.shift.name,
-          });
-        }
-      }
-    }
-
-    // REGRA: Sobreposição de Professor & Turno (comparações par a par)
-    for (let j = i + 1; j < lessons.length; j++) {
-      const l2 = lessons[j];
-
-      // Verifica se há sobreposição temporal
-      const hasTimeOverlap =
-        l1.startTime < l2.endTime && l2.startTime < l1.endTime;
-
-      if (!hasTimeOverlap) continue;
-
-      // Sobreposição de Professor
-      if (
-        ruleMap.has('PROFESSOR_OVERLAP') &&
-        l1.professorId &&
-        l2.professorId &&
-        l1.professorId === l2.professorId
-      ) {
-        const profName = l1.professor?.name ?? 'Docente';
-        violationsToInsert.push({
-          lessonId: l1.id,
-          ruleCode: 'PROFESSOR_OVERLAP',
-          description: `O docente ${profName} tem duas aulas em simultâneo: ${l1.shift.course.acronym} (${l1.shift.name}) e ${l2.shift.course.acronym} (${l2.shift.name}).`,
-          severity: 'ERRO',
-          courseAcronym: l1.shift.course.acronym,
-          shiftName: l1.shift.name,
-        });
-      }
-
-      // Sobreposição de Turno/Turma
-      if (
-        ruleMap.has('SHIFT_OVERLAP') &&
-        l1.shiftId === l2.shiftId
-      ) {
-        violationsToInsert.push({
-          lessonId: l1.id,
-          ruleCode: 'SHIFT_OVERLAP',
-          description: `O turno ${l1.shift.name} tem sobreposição de aulas no mesmo período de horário.`,
-          severity: 'ERRO',
-          courseAcronym: l1.shift.course.acronym,
-          shiftName: l1.shift.name,
-        });
-      }
-
-      // Sobreposição de Sala
-      if (l1.roomId && l2.roomId && l1.roomId === l2.roomId) {
-        violationsToInsert.push({
-          lessonId: l1.id,
-          ruleCode: 'ROOM_OVERLAP',
-          description: `A sala ${l1.room?.name} está alocada simultaneamente a duas aulas no mesmo horário (${l1.shift.name} e ${l2.shift.name}).`,
-          severity: 'ERRO',
-          courseAcronym: l1.shift.course.acronym,
-          shiftName: l1.shift.name,
-        });
-      }
-    }
+  if (scheduleId && schedules.length === 0) {
+    throw new Error('Horário não encontrado.');
   }
 
-  // Grava as violações na base de dados
-  if (violationsToInsert.length > 0) {
-    // Encontra o horário principal para associar as violações
-    const mainSchedule = await prisma.schedule.findFirst({ where: { isMain: true } })
-      ?? await prisma.schedule.findFirst();
-
-    if (mainSchedule) {
-      await prisma.violation.createMany({
-        data: violationsToInsert.map((v) => ({
-          lessonId: v.lessonId,
-          scheduleId: mainSchedule.id,
-          ruleCode: v.ruleCode,
-          description: v.description,
-          severity: v.severity,
-        })),
-      });
-    }
-  }
-
-  const errors = violationsToInsert.filter((v) => v.severity === 'ERRO').length;
-  const warnings = violationsToInsert.filter((v) => v.severity === 'AVISO').length;
-
-  return {
-    totalLessons: lessons.length,
-    totalViolations: violationsToInsert.length,
-    errorsCount: errors,
-    warningsCount: warnings,
-    violations: violationsToInsert,
+  const summary: EvaluationSummary = {
+    totalLessons: 0,
+    totalViolations: 0,
+    errorsCount: 0,
+    warningsCount: 0,
+    violations: [],
   };
+
+  for (const schedule of schedules) {
+    const lessons = await prisma.lesson.findMany({
+      where: { scheduleId: schedule.id },
+      include: {
+        shift: { include: { course: true } },
+        room: true,
+        professor: true,
+      },
+      orderBy: { startTime: 'asc' },
+    });
+
+    const drafts: ViolationDraft[] = [];
+
+    const addViolation = (
+      ruleCode: string,
+      lesson: (typeof lessons)[number],
+      description: string,
+      fallbackSeverity: Severity,
+      relatedLesson?: (typeof lessons)[number],
+    ) => {
+      const rule = ruleMap.get(ruleCode);
+      if (!rule) return;
+
+      const severity: Severity = rule.severity === 'AVISO' ? 'AVISO' : fallbackSeverity;
+      drafts.push({
+        lessonId: lesson.id,
+        relatedLessonId: relatedLesson?.id,
+        ruleCode,
+        description,
+        severity,
+        courseAcronym: lesson.shift.course.acronym,
+        shiftName: lesson.shift.name,
+      });
+    };
+
+    // Regras relativas a cada aula e à respetiva sala.
+    for (const lesson of lessons) {
+      if (!lesson.room) {
+        addViolation(
+          'MISSING_ROOM',
+          lesson,
+          'A aula de ' + lesson.shift.course.acronym + ' (' + lesson.shift.name +
+            ') ainda não tem sala atribuída (' + lesson.shift.enrolledStudents + ' alunos inscritos).',
+          'AVISO',
+        );
+        continue;
+      }
+
+      if (lesson.room.capacity < lesson.shift.enrolledStudents) {
+        addViolation(
+          'ROOM_CAPACITY',
+          lesson,
+          'A sala ' + lesson.room.name + ' tem ' + lesson.room.capacity +
+            ' lugares, mas o turno ' + lesson.shift.name + ' tem ' +
+            lesson.shift.enrolledStudents + ' alunos inscritos.',
+          'ERRO',
+        );
+      }
+
+      if (
+        lesson.shift.roomTypeReq &&
+        lesson.room.type.trim().toLocaleLowerCase() !==
+          lesson.shift.roomTypeReq.trim().toLocaleLowerCase()
+      ) {
+        addViolation(
+          'ROOM_TYPE',
+          lesson,
+          'O turno requer uma sala do tipo "' + lesson.shift.roomTypeReq +
+            '", mas a aula está alocada à sala ' + lesson.room.name +
+            ' do tipo "' + lesson.room.type + '".',
+          'AVISO',
+        );
+      }
+    }
+
+    // Regra das três horas: soma blocos consecutivos do mesmo turno/UC no mesmo dia.
+    // Turnos diferentes da mesma UC não são agregados, pois podem corresponder a grupos
+    // de estudantes distintos e até decorrer em paralelo.
+    const lessonsByShiftAndDay = new Map<string, typeof lessons>();
+    for (const lesson of lessons) {
+      const dayKey = lesson.date.toISOString().slice(0, 10);
+      const key = lesson.shiftId + '|' + dayKey;
+      const group = lessonsByShiftAndDay.get(key) ?? [];
+      group.push(lesson);
+      lessonsByShiftAndDay.set(key, group);
+    }
+
+    const maxDurationRule = ruleMap.get('MAX_3H_CONSECUTIVAS');
+    if (maxDurationRule) {
+      let maxDurationMinutes = 180;
+      if (maxDurationRule.parameters) {
+        try {
+          const parameters = JSON.parse(maxDurationRule.parameters) as {
+            maxDurationMinutes?: number;
+          };
+          if (
+            typeof parameters.maxDurationMinutes === 'number' &&
+            Number.isFinite(parameters.maxDurationMinutes) &&
+            parameters.maxDurationMinutes > 0
+          ) {
+            maxDurationMinutes = parameters.maxDurationMinutes;
+          }
+        } catch {
+          // Mantém o limite predefinido quando os parâmetros não são JSON válido.
+        }
+      }
+
+      for (const group of lessonsByShiftAndDay.values()) {
+        group.sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+
+        let block: typeof lessons = [];
+
+        const validateBlock = () => {
+          if (block.length === 0) return;
+
+          const firstLesson = block[0];
+          const lastLesson = block[block.length - 1];
+          const durationMinutes =
+            (lastLesson.endTime.getTime() - firstLesson.startTime.getTime()) / 60000;
+
+          if (durationMinutes > maxDurationMinutes) {
+            addViolation(
+              'MAX_3H_CONSECUTIVAS',
+              firstLesson,
+              'O bloco consecutivo de ' + firstLesson.shift.course.acronym +
+                ' (' + firstLesson.shift.name + ') dura ' +
+                (durationMinutes / 60).toLocaleString('pt-PT', { maximumFractionDigits: 2 }) +
+                ' horas, ultrapassando o limite de ' + (maxDurationMinutes / 60) + ' horas.',
+              'ERRO',
+              lastLesson.id === firstLesson.id ? undefined : lastLesson,
+            );
+          }
+        };
+
+        for (const lesson of group) {
+          const previousLesson = block[block.length - 1];
+          const isConsecutive =
+            previousLesson !== undefined &&
+            lesson.startTime.getTime() <= previousLesson.endTime.getTime();
+
+          if (block.length > 0 && !isConsecutive) {
+            validateBlock();
+            block = [];
+          }
+          block.push(lesson);
+        }
+
+        validateBlock();
+      }
+    }
+
+    // Conflitos temporais: docente, turno e sala.
+    for (let i = 0; i < lessons.length; i++) {
+      const first = lessons[i];
+
+      for (let j = i + 1; j < lessons.length; j++) {
+        const second = lessons[j];
+        const overlaps =
+          first.startTime.getTime() < second.endTime.getTime() &&
+          second.startTime.getTime() < first.endTime.getTime();
+
+        if (!overlaps) continue;
+
+        if (
+          first.professorId &&
+          second.professorId &&
+          first.professorId === second.professorId
+        ) {
+          addViolation(
+            'PROFESSOR_OVERLAP',
+            first,
+            'O docente ' + (first.professor?.name ?? 'sem nome') +
+              ' tem aulas simultâneas em ' + first.shift.course.acronym +
+              ' (' + first.shift.name + ') e ' + second.shift.course.acronym +
+              ' (' + second.shift.name + ').',
+            'ERRO',
+            second,
+          );
+        }
+
+        if (first.shiftId === second.shiftId) {
+          addViolation(
+            'SHIFT_OVERLAP',
+            first,
+            'O turno ' + first.shift.name + ' tem duas aulas sobrepostas.',
+            'ERRO',
+            second,
+          );
+        }
+
+        if (
+          first.roomId &&
+          second.roomId &&
+          first.roomId === second.roomId
+        ) {
+          addViolation(
+            'ROOM_OVERLAP',
+            first,
+            'A sala ' + (first.room?.name ?? first.roomId) +
+              ' está atribuída simultaneamente aos turnos ' +
+              first.shift.name + ' e ' + second.shift.name + '.',
+            'ERRO',
+            second,
+          );
+        }
+      }
+    }
+
+    // Substitui apenas as violações deste horário; outros cenários ficam intactos.
+    await prisma.$transaction(async (transaction) => {
+      await transaction.violation.deleteMany({
+        where: { scheduleId: schedule.id },
+      });
+
+      if (drafts.length > 0) {
+        await transaction.violation.createMany({
+          data: drafts.map((violation) => ({
+            scheduleId: schedule.id,
+            lessonId: violation.lessonId,
+            relatedLessonId: violation.relatedLessonId ?? null,
+            ruleCode: violation.ruleCode,
+            description: violation.description,
+            severity: violation.severity,
+          })),
+        });
+      }
+    });
+
+    const errors = drafts.filter((violation) => violation.severity === 'ERRO').length;
+    const warnings = drafts.filter((violation) => violation.severity === 'AVISO').length;
+
+    summary.totalLessons += lessons.length;
+    summary.totalViolations += drafts.length;
+    summary.errorsCount += errors;
+    summary.warningsCount += warnings;
+    summary.violations.push(
+      ...drafts.map((violation) => ({
+        lessonId: violation.lessonId,
+        relatedLessonId: violation.relatedLessonId,
+        courseAcronym: violation.courseAcronym,
+        shiftName: violation.shiftName,
+        ruleCode: violation.ruleCode,
+        description: violation.description,
+        severity: violation.severity,
+      })),
+    );
+  }
+
+  return summary;
 }
