@@ -553,3 +553,96 @@ export async function optimizeRoomAllocationAction(): Promise<{
     changedCount: changedUpdates.length,
   };
 }
+
+
+/**
+ * Devolve apenas as aulas do turno selecionado no horário oficial.
+ * Evita enviar o horário completo (que pode conter dezenas de milhares de registos)
+ * para o componente de simulação no browser.
+ */
+export async function getLessonsForShiftAction(shiftId: string): Promise<{
+  id: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  courseAcronym: string;
+  shiftName: string;
+  currentProfessorId: string | null;
+  currentProfessorName: string | null;
+}[]> {
+  const mainSchedule = await getMainSchedule();
+  const shift = await prisma.shift.findFirst({
+    where: {
+      id: shiftId,
+      lessons: { some: { scheduleId: mainSchedule.id } },
+    },
+  });
+  if (!shift) throw new Error('O turno selecionado não pertence ao horário oficial.');
+
+  const lessons = await prisma.lesson.findMany({
+    where: { scheduleId: mainSchedule.id, shiftId },
+    include: {
+      shift: { include: { course: true } },
+      professor: true,
+    },
+    orderBy: { startTime: 'asc' },
+  });
+
+  return lessons.map((lesson) => ({
+    id: lesson.id,
+    date: lesson.date.toISOString(),
+    startTime: lesson.startTime.toISOString(),
+    endTime: lesson.endTime.toISOString(),
+    courseAcronym: lesson.shift.course.acronym,
+    shiftName: lesson.shift.name,
+    currentProfessorId: lesson.professorId,
+    currentProfessorName: lesson.professor?.name ?? null,
+  }));
+}
+
+/**
+ * Pré-avalia conflitos com o novo docente, consultando apenas aulas simultâneas.
+ */
+export async function previewProfessorConflictAction(
+  lessonId: string,
+  newProfessorId: string,
+): Promise<{
+  conflicts: {
+    courseAcronym: string;
+    shiftName: string;
+    startTime: string;
+    endTime: string;
+  }[];
+}> {
+  const mainSchedule = await getMainSchedule();
+  const [selectedLesson, professor] = await Promise.all([
+    prisma.lesson.findFirst({
+      where: { id: lessonId, scheduleId: mainSchedule.id },
+    }),
+    prisma.professor.findUnique({ where: { id: newProfessorId } }),
+  ]);
+
+  if (!selectedLesson) throw new Error('Aula não encontrada no horário oficial.');
+  if (!professor) throw new Error('Docente selecionado não encontrado.');
+
+  const overlappingLessons = await prisma.lesson.findMany({
+    where: {
+      scheduleId: mainSchedule.id,
+      id: { not: lessonId },
+      professorId: newProfessorId,
+      startTime: { lt: selectedLesson.endTime },
+      endTime: { gt: selectedLesson.startTime },
+    },
+    include: { shift: { include: { course: true } } },
+    orderBy: { startTime: 'asc' },
+  });
+
+  return {
+    conflicts: overlappingLessons.map((lesson) => ({
+      courseAcronym: lesson.shift.course.acronym,
+      shiftName: lesson.shift.name,
+      startTime: lesson.startTime.toISOString(),
+      endTime: lesson.endTime.toISOString(),
+    })),
+  };
+}
