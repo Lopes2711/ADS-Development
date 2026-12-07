@@ -7,10 +7,12 @@ Aplicação web para gerir horários académicos, validar regras, sugerir/alocar
 ### Requisito 2 — Modelo de dados e validação
 - Modelo relacional em Prisma/SQLite para unidades curriculares, turnos, aulas, docentes, salas, características, regras, horários e violações.
 - Ativação/desativação de regras.
+- Edição do limite máximo de aulas consecutivas (60 a 480 minutos, em intervalos de 15 minutos), com reavaliação automática.
 - Deteção de blocos consecutivos que excedem a duração configurada.
 - Deteção de sobreposições de docentes, turnos, salas e coortes/turmas de estudantes.
 - Validação de capacidade, tipo de sala, características obrigatórias e salas por atribuir.
 - Pedidos de sala que não sejam reconhecidos ficam assinalados para revisão; o solver não inventa uma categoria.
+- Aulas marcadas como "Não necessita de sala" não geram violações de capacidade/tipo/equipamento, mesmo quando o CSV contém uma sala informativa.
 - Violações associadas ao horário em que foram detetadas.
 
 ### Requisito 4 — Alocação de salas
@@ -18,7 +20,7 @@ Aplicação web para gerir horários académicos, validar regras, sugerir/alocar
 - Otimização global com Google OR-Tools CP-SAT: o solver atribui salas a todas as aulas em conjunto, evita conflitos de utilização simultânea, tenta respeitar o tipo de sala e preserva atribuições válidas quando possível.
 - As aulas para as quais não existe uma atribuição compatível ficam explicitamente sem sala, com uma razão.
 
-O otimizador de salas **não altera a hora das aulas** nesta fase. Trabalha sobre os intervalos temporais já existentes.
+O otimizador de salas **não altera a hora das aulas**. Trabalha sobre os intervalos temporais já existentes. A otimização temporal é uma ação separada, utilizada nos cenários ad-hoc.
 
 ### Requisito 8 — Alterações ad-hoc
 - Criação de cenários independentes para desdobramento de turnos e alteração de docente.
@@ -193,8 +195,10 @@ python -m pytest -q tests
 O GitHub Actions executa automaticamente:
 1. Instalação limpa das dependências Node.
 2. Aplicação das migrações e geração do Prisma Client.
-3. ESLint e build de produção.
-4. Instalação das dependências Python e testes do solver.
+3. Testes do parser CSV.
+4. Duas importações consecutivas dos CSVs de teste e verificação de que não existem duplicados, de que pedidos não mapeados são assinalados e de que aulas sem necessidade de sala não geram erros de capacidade.
+5. ESLint e build de produção.
+6. Instalação das dependências Python e testes do solver.
 
 ## Estrutura relevante
 
@@ -244,7 +248,7 @@ ADS-Development/
 A aplicação já dispõe de validação de regras por horário, sugestões locais de salas, um primeiro otimizador global de salas CP-SAT e cenários independentes para alterações ad-hoc.
 
 Próximas etapas:
-- Associação manual/importação de docentes, porque a fonte CSV atual não inclui essa informação.
+- Importação de associações de docentes a partir de uma fonte de dados própria, quando existir. O CSV atual não inclui essa informação; a associação manual por turno já está disponível.
 - Gestão de slots/períodos disponíveis e otimização das horas das aulas.
 - Aprovação/publicação de um cenário após revisão.
 - Introdução de janelas de disponibilidade e preferências dos docentes.
