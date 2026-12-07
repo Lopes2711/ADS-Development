@@ -163,3 +163,27 @@ def test_existing_room_is_preserved_for_a_lesson_marked_as_not_requiring_one():
     assert result.assigned_count == 1
     assert result.not_required_count == 0
     assert result.assignments[0].room_id == "room-a"
+
+
+def test_existing_room_with_wrong_type_can_be_reassigned():
+    request = RoomSolveRequest(
+        lessons=[
+            LessonInput(
+                id="lesson-a",
+                start_time=100,
+                end_time=200,
+                enrolled_students=20,
+                required_room_types=["Laboratório"],
+                current_room_id="room-a",
+            )
+        ],
+        rooms=[
+            RoomInput(id="room-a", name="A", capacity=30, type="Normal"),
+            RoomInput(id="room-b", name="B", capacity=30, type="Laboratório"),
+        ],
+    )
+
+    result = solve_room_allocations(request)
+
+    assert result.assigned_count == 1
+    assert result.assignments[0].room_id == "room-b"
