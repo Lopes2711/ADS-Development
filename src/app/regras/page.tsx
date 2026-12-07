@@ -5,41 +5,71 @@ import { RuleToggle } from '@/components/RuleToggle';
 // @next-codemod-ignore
 export const instant = false;
 
-export default async function RegrasPage() {
-  const [rules, violations] = await Promise.all([
+const PAGE_SIZE = 50;
+
+type RegrasPageProps = {
+  searchParams: Promise<{ page?: string }>;
+};
+
+export default async function RegrasPage({ searchParams }: RegrasPageProps) {
+  const params = await searchParams;
+  const requestedPage = Number.parseInt(params.page ?? '1', 10);
+  const safeRequestedPage = Number.isFinite(requestedPage) && requestedPage > 0
+    ? requestedPage
+    : 1;
+
+  const violationWhere = {};
+  const [rules, totalViolations] = await Promise.all([
     prisma.rule.findMany({ orderBy: { code: 'asc' } }),
-    prisma.violation.findMany({
-      include: {
-        schedule: true,
-        lesson: {
-          include: {
-            shift: { include: { course: true } },
-            room: true,
-            professor: true,
-          },
-        },
-        relatedLesson: {
-          include: {
-            shift: { include: { course: true } },
-          },
+    prisma.violation.count({ where: violationWhere }),
+  ]);
+
+  const pageCount = Math.max(1, Math.ceil(totalViolations / PAGE_SIZE));
+  const page = Math.min(safeRequestedPage, pageCount);
+
+  const violations = await prisma.violation.findMany({
+    where: violationWhere,
+    include: {
+      schedule: { select: { id: true, name: true } },
+      lesson: {
+        include: {
+          shift: { include: { course: true } },
+          room: true,
+          professor: true,
         },
       },
-      orderBy: { severity: 'asc' },
-    }),
-  ]);
+      relatedLesson: {
+        include: {
+          shift: { include: { course: true } },
+        },
+      },
+    },
+    orderBy: [
+      { severity: 'asc' },
+      { scheduleId: 'asc' },
+      { ruleCode: 'asc' },
+      { id: 'asc' },
+    ],
+    take: PAGE_SIZE,
+    skip: (page - 1) * PAGE_SIZE,
+  });
 
   return (
     <div className="space-y-8">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Regras &amp; Violações</h1>
-          <p className="text-slate-500 text-sm mt-1">Requisito 2 — Motor de regras e validação de integridade</p>
+          <p className="text-slate-500 text-sm mt-1">
+            Requisito 2 — Motor de regras e validação de integridade
+          </p>
         </div>
         <Link href="/" className="text-sm text-blue-600 hover:underline">&larr; Voltar ao Início</Link>
       </div>
 
-      <div className="space-y-3">
-        <h2 className="text-lg font-semibold text-slate-900">Regras Configuradas ({rules.length})</h2>
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold text-slate-900">
+          Regras configuradas ({rules.length})
+        </h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {rules.map((rule) => (
             <div key={rule.id} className="bg-white border border-slate-200 rounded-lg p-4 space-y-2">
@@ -60,11 +90,22 @@ export default async function RegrasPage() {
             </div>
           ))}
         </div>
-      </div>
+      </section>
 
-      <div className="space-y-3">
-        <h2 className="text-lg font-semibold text-slate-900">Violações Detetadas ({violations.length})</h2>
-        {violations.length === 0 ? (
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-900">
+              Violações detetadas ({totalViolations.toLocaleString('pt-PT')})
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              As violações são apresentadas por horário/cenário. A página carrega {PAGE_SIZE} registos de cada vez.
+            </p>
+          </div>
+          <span className="text-xs text-slate-500">Página {page} de {pageCount}</span>
+        </div>
+
+        {totalViolations === 0 ? (
           <div className="bg-white border border-slate-200 rounded-lg p-5 text-sm text-slate-500">
             Não existem violações para os horários atualmente avaliados.
           </div>
@@ -101,7 +142,28 @@ export default async function RegrasPage() {
             ))}
           </div>
         )}
-      </div>
+
+        {pageCount > 1 && (
+          <nav aria-label="Paginação das violações" className="flex items-center justify-between pt-2">
+            {page > 1 ? (
+              <Link href={'/regras?page=' + (page - 1)} className="text-sm text-blue-600 hover:underline">
+                &larr; Anterior
+              </Link>
+            ) : <span />}
+            <span className="text-xs text-slate-500">
+              {((page - 1) * PAGE_SIZE + 1).toLocaleString('pt-PT')}–
+              {Math.min(page * PAGE_SIZE, totalViolations).toLocaleString('pt-PT')}
+              {' de '}
+              {totalViolations.toLocaleString('pt-PT')}
+            </span>
+            {page < pageCount ? (
+              <Link href={'/regras?page=' + (page + 1)} className="text-sm text-blue-600 hover:underline">
+                Seguinte &rarr;
+              </Link>
+            ) : <span />}
+          </nav>
+        )}
+      </section>
     </div>
   );
 }
