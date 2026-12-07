@@ -6,7 +6,7 @@ import {
   getLessonsForShiftAction,
   previewProfessorConflictAction,
   splitShiftAction,
-} from '@/app/actions';
+} from '@/app/actions/scenarios';
 
 interface ShiftItem {
   id: string;
