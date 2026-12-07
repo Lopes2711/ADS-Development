@@ -6,6 +6,9 @@ import { RoomOptimizationButton } from '@/components/RoomOptimizationButton';
 // @next-codemod-ignore
 export const instant = false;
 
+const PAGE_SIZE = 50;
+const REPAIR_RULES = ['ROOM_CAPACITY', 'ROOM_TYPE', 'ROOM_FEATURE_MISSING'];
+
 function parseStringArray(value: string | null | undefined): string[] {
   if (!value) return [];
   try {
@@ -18,7 +21,17 @@ function parseStringArray(value: string | null | undefined): string[] {
   }
 }
 
-export default async function AlocacaoPage() {
+type AlocacaoPageProps = {
+  searchParams: Promise<{ page?: string }>;
+};
+
+export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) {
+  const params = await searchParams;
+  const requestedPage = Number.parseInt(params.page ?? '1', 10);
+  const safeRequestedPage = Number.isFinite(requestedPage) && requestedPage > 0
+    ? requestedPage
+    : 1;
+
   const mainSchedule = await prisma.schedule.findFirst({
     where: { isMain: true },
     orderBy: { createdAt: 'asc' },
@@ -38,26 +51,71 @@ export default async function AlocacaoPage() {
     );
   }
 
-  const [lessons, rooms] = await Promise.all([
-    prisma.lesson.findMany({
-      where: { scheduleId: mainSchedule.id },
-      include: {
-        shift: {
-          include: {
-            course: true,
-            requiredFeatures: true,
-          },
-        },
-        room: true,
-        professor: true,
-      },
-      orderBy: { startTime: 'asc' },
-    }),
+  const candidateWhere = {
+    scheduleId: mainSchedule.id,
+    requiresRoom: true,
+    OR: [
+      { roomId: null },
+      { violations: { some: { ruleCode: { in: REPAIR_RULES } } } },
+    ],
+  };
+
+  const [
+    totalLessons,
+    allocatedCount,
+    pendingCount,
+    noRoomRequiredCount,
+    rooms,
+    occupiedLessons,
+    candidateTotal,
+  ] = await Promise.all([
+    prisma.lesson.count({ where: { scheduleId: mainSchedule.id } }),
+    prisma.lesson.count({ where: { scheduleId: mainSchedule.id, roomId: { not: null } } }),
+    prisma.lesson.count({ where: { scheduleId: mainSchedule.id, requiresRoom: true, roomId: null } }),
+    prisma.lesson.count({ where: { scheduleId: mainSchedule.id, requiresRoom: false } }),
     prisma.room.findMany({
       include: { features: true },
-      orderBy: { capacity: 'desc' },
+      orderBy: { capacity: 'asc' },
     }),
+    prisma.lesson.findMany({
+      where: { scheduleId: mainSchedule.id, roomId: { not: null } },
+      select: { id: true, roomId: true, startTime: true, endTime: true },
+    }),
+    prisma.lesson.count({ where: candidateWhere }),
   ]);
+
+  const pageCount = Math.max(1, Math.ceil(candidateTotal / PAGE_SIZE));
+  const page = Math.min(safeRequestedPage, pageCount);
+
+  const lessons = await prisma.lesson.findMany({
+    where: candidateWhere,
+    include: {
+      shift: { include: { course: true, requiredFeatures: true } },
+      room: true,
+    },
+    orderBy: { startTime: 'asc' },
+    take: PAGE_SIZE,
+    skip: (page - 1) * PAGE_SIZE,
+  });
+
+  // Indexa as ocupações por sala uma única vez. As sugestões só precisam de
+  // verificar os intervalos da sala candidata, não voltar a percorrer todas
+  // as 26 mil aulas para cada combinação aula/sala.
+  const occupiedByRoom = new Map<string, { id: string; start: number; end: number }[]>();
+  for (const lesson of occupiedLessons) {
+    if (!lesson.roomId) continue;
+    const intervals = occupiedByRoom.get(lesson.roomId) ?? [];
+    intervals.push({
+      id: lesson.id,
+      start: lesson.startTime.getTime(),
+      end: lesson.endTime.getTime(),
+    });
+    occupiedByRoom.set(lesson.roomId, intervals);
+  }
+
+  for (const intervals of occupiedByRoom.values()) {
+    intervals.sort((a, b) => a.start - b.start);
+  }
 
   const getRequiredRoomTypes = (lesson: (typeof lessons)[number]) => {
     const configured = parseStringArray(lesson.requiredRoomTypes);
@@ -78,13 +136,12 @@ export default async function AlocacaoPage() {
     );
 
     return rooms.map((room) => {
-      const isAvailable = !lessons.some((other) => {
-        if (other.id === lesson.id || other.roomId !== room.id) return false;
-        return (
-          lesson.startTime.getTime() < other.endTime.getTime() &&
-          other.startTime.getTime() < lesson.endTime.getTime()
-        );
-      });
+      const roomIntervals = occupiedByRoom.get(room.id) ?? [];
+      const start = lesson.startTime.getTime();
+      const end = lesson.endTime.getTime();
+      const isAvailable = !roomIntervals.some((other) =>
+        other.id !== lesson.id && start < other.end && other.start < end,
+      );
 
       const isCapacitySufficient = room.capacity >= lesson.shift.enrolledStudents;
       const isTypeMatch =
@@ -120,16 +177,9 @@ export default async function AlocacaoPage() {
       };
     }).sort((a, b) => {
       if (a.id === lesson.roomId) return -1;
-      if (b.id === lesson.roomId) return 1;
       return b.score - a.score || a.capacity - b.capacity;
-    });
+    }).slice(0, 8);
   };
-
-  const allocatedCount = lessons.filter((lesson) => lesson.roomId).length;
-  const pendingCount = lessons.filter(
-    (lesson) => lesson.requiresRoom && !lesson.roomId,
-  ).length;
-  const noRoomRequiredCount = lessons.filter((lesson) => !lesson.requiresRoom).length;
 
   return (
     <div className="space-y-8">
@@ -150,7 +200,7 @@ export default async function AlocacaoPage() {
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         <div className="bg-white border border-slate-200 rounded-lg p-4">
           <div className="text-xs uppercase font-medium text-slate-500">Aulas</div>
-          <div className="text-2xl font-bold text-slate-900 mt-1">{lessons.length.toLocaleString('pt-PT')}</div>
+          <div className="text-2xl font-bold text-slate-900 mt-1">{totalLessons.toLocaleString('pt-PT')}</div>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
           <div className="text-xs uppercase font-medium text-slate-500">Salas</div>
@@ -171,134 +221,130 @@ export default async function AlocacaoPage() {
       </div>
 
       <section className="space-y-3">
-        <h2 className="text-lg font-semibold text-slate-900">
-          Salas Cadastradas ({rooms.length})
-        </h2>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {rooms.map((room) => (
-            <div key={room.id} className="bg-white border border-slate-200 rounded-lg p-3">
-              <div className="font-semibold text-slate-900 text-sm">{room.name}</div>
-              <div className="text-xs text-slate-500 mt-1">
-                Lotação: <span className="font-medium text-slate-700">{room.capacity}</span> lugares
-                {room.examCapacity !== null && room.examCapacity !== undefined &&
-                  <span> · Exame: {room.examCapacity}</span>}
-              </div>
-              <div className="text-xs text-blue-600 mt-0.5">{room.type}</div>
-              {room.features.length > 0 && (
-                <div className="text-[11px] text-slate-500 mt-1">
-                  {room.features.map((feature) => feature.name).join(' · ')}
-                </div>
-              )}
-            </div>
-          ))}
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-900">
+              Aulas que precisam de atenção ({candidateTotal.toLocaleString('pt-PT')})
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              Mostram-se as aulas sem sala ou com uma alocação incompatível. As atribuições atuais
+              das restantes aulas continuam a ser consideradas pelo otimizador global.
+            </p>
+          </div>
+          <p className="text-xs text-slate-500">
+            Página {page} de {pageCount}
+          </p>
         </div>
-      </section>
 
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold text-slate-900">
-          Aulas e Sugestões de Alocação ({lessons.length.toLocaleString('pt-PT')})
-        </h2>
-        <p className="text-xs text-slate-500">
-          As salas ocupadas no mesmo horário, com lotação insuficiente ou sem os equipamentos
-          obrigatórios não podem ser selecionadas. O tipo de sala é uma preferência quando existe
-          outra alternativa compatível.
-        </p>
-        <div className="space-y-4">
-          {lessons.map((lesson) => {
-            const candidates = lesson.requiresRoom ? candidateRoomsForLesson(lesson) : [];
-            const isCapacityOk = lesson.room
-              ? lesson.room.capacity >= lesson.shift.enrolledStudents
-              : false;
-            const requiredRoomTypes = getRequiredRoomTypes(lesson);
-            const isTypeOk =
-              requiredRoomTypes.length === 0 ||
-              requiredRoomTypes.some(
-                (type) => lesson.room?.type.trim().toLocaleLowerCase() ===
-                  type.trim().toLocaleLowerCase(),
-              );
-            const requestedFeatures = getRequiredFeatures(lesson);
+        {lessons.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-lg p-5 text-sm text-slate-500">
+            Não existem aulas por alocar nem alocações incompatíveis com os requisitos definidos.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {lessons.map((lesson) => {
+              const candidates = candidateRoomsForLesson(lesson);
+              const requiredRoomTypes = getRequiredRoomTypes(lesson);
+              const requiredFeatures = getRequiredFeatures(lesson);
+              const isCapacityOk = lesson.room
+                ? lesson.room.capacity >= lesson.shift.enrolledStudents
+                : false;
+              const isTypeOk =
+                requiredRoomTypes.length === 0 ||
+                requiredRoomTypes.some(
+                  (type) => lesson.room?.type.trim().toLocaleLowerCase() ===
+                    type.trim().toLocaleLowerCase(),
+                );
 
-            return (
-              <article
-                key={lesson.id}
-                className="bg-white border border-slate-200 rounded-lg p-4 space-y-3"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <h3 className="font-semibold text-slate-900">
-                      {lesson.shift.course.acronym} — {lesson.shift.name}
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-1">
-                      {lesson.shift.enrolledStudents} alunos
-                      {' · '}
-                      {lesson.startTime.toLocaleDateString('pt-PT', { timeZone: 'UTC' })}
-                      {' · '}
-                      {lesson.startTime.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}
-                      {'–'}
-                      {lesson.endTime.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}
-                    </p>
-                    {lesson.roomRequest && (
-                      <p className="text-xs text-slate-600 mt-1">
-                        Requisito original: {lesson.roomRequest}
-                      </p>
-                    )}
-                    {requestedFeatures.length > 0 && (
+              return (
+                <article
+                  key={lesson.id}
+                  className="bg-white border border-slate-200 rounded-lg p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h3 className="font-semibold text-slate-900">
+                        {lesson.shift.course.acronym} — {lesson.shift.name}
+                      </h3>
                       <p className="text-xs text-slate-500 mt-1">
-                        Características obrigatórias: {requestedFeatures.join(', ')}
+                        {lesson.shift.enrolledStudents} alunos
+                        {' · '}
+                        {lesson.startTime.toLocaleDateString('pt-PT', { timeZone: 'UTC' })}
+                        {' · '}
+                        {lesson.startTime.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}
+                        {'–'}
+                        {lesson.endTime.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}
                       </p>
-                    )}
-                    {requiredRoomTypes.length > 0 && (
-                      <p className="text-xs text-slate-500 mt-1">
-                        Tipo(s) aceite(s): {requiredRoomTypes.join(' ou ')}
-                      </p>
-                    )}
-                  </div>
-                  <div className="text-right text-xs">
-                    {!lesson.requiresRoom ? (
-                      <div className="font-semibold text-slate-700">
-                        Não necessita de sala
-                        {lesson.room && (
+                      {lesson.roomRequest && (
+                        <p className="text-xs text-slate-600 mt-1">
+                          Requisito original: {lesson.roomRequest}
+                        </p>
+                      )}
+                      {requiredFeatures.length > 0 && (
+                        <p className="text-xs text-slate-500 mt-1">
+                          Características obrigatórias: {requiredFeatures.join(', ')}
+                        </p>
+                      )}
+                      {requiredRoomTypes.length > 0 && (
+                        <p className="text-xs text-slate-500 mt-1">
+                          Tipo(s) aceite(s): {requiredRoomTypes.join(' ou ')}
+                        </p>
+                      )}
+                    </div>
+                    <div className="text-right text-xs">
+                      {lesson.room ? (
+                        <div className="font-semibold text-slate-800">
+                          Sala atual: {lesson.room.name}
                           <div className="font-normal text-slate-500 mt-1">
-                            Sala registada no ficheiro: {lesson.room.name}
+                            {isCapacityOk ? 'Lotação suficiente' : 'Lotação insuficiente'}
+                            {' · '}
+                            {isTypeOk ? 'Tipo adequado' : 'Tipo diferente'}
                           </div>
-                        )}
-                      </div>
-                    ) : lesson.room ? (
-                      <div className="font-semibold text-slate-800">
-                        Sala atual: {lesson.room.name}
-                        <div className="font-normal text-slate-500 mt-1">
-                          {isCapacityOk ? 'Lotação suficiente' : 'Lotação insuficiente'}
-                          {' · '}
-                          {isTypeOk ? 'Tipo adequado' : 'Tipo diferente'}
                         </div>
-                      </div>
-                    ) : (
-                      <span className="font-semibold text-amber-700">Sem sala atribuída</span>
-                    )}
+                      ) : (
+                        <span className="font-semibold text-amber-700">Sem sala atribuída</span>
+                      )}
+                    </div>
                   </div>
-                </div>
-                <div className="border-t border-slate-100 pt-3">
-                  {!lesson.requiresRoom ? (
-                    <p className="text-xs text-slate-500">
-                      Esta aula não será incluída no número de aulas por alocar. A sala original,
-                      quando existe, só será libertada pelo otimizador se criar um conflito com
-                      uma aula que necessita de sala.
-                    </p>
-                  ) : (
-                    <>
-                      <p className="text-xs font-semibold text-slate-700 mb-2">Salas candidatas</p>
-                      <RoomAssigner
-                        lessonId={lesson.id}
-                        currentRoomId={lesson.roomId}
-                        candidateRooms={candidates}
-                      />
-                    </>
-                  )}
-                </div>
-              </article>
-            );
-          })}
-        </div>
+                  <div className="border-t border-slate-100 pt-3">
+                    <p className="text-xs font-semibold text-slate-700 mb-2">Melhores salas candidatas</p>
+                    <RoomAssigner
+                      lessonId={lesson.id}
+                      currentRoomId={lesson.roomId}
+                      candidateRooms={candidates}
+                    />
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+
+        {pageCount > 1 && (
+          <nav aria-label="Paginação das aulas" className="flex items-center justify-between pt-2">
+            {page > 1 ? (
+              <Link
+                href={'/alocacao?page=' + (page - 1)}
+                className="text-sm text-blue-600 hover:underline"
+              >
+                &larr; Anterior
+              </Link>
+            ) : <span />}
+            <span className="text-xs text-slate-500">
+              {((page - 1) * PAGE_SIZE + 1).toLocaleString('pt-PT')}–{Math.min(page * PAGE_SIZE, candidateTotal).toLocaleString('pt-PT')}
+              {' de '}
+              {candidateTotal.toLocaleString('pt-PT')}
+            </span>
+            {page < pageCount ? (
+              <Link
+                href={'/alocacao?page=' + (page + 1)}
+                className="text-sm text-blue-600 hover:underline"
+              >
+                Seguinte &rarr;
+              </Link>
+            ) : <span />}
+          </nav>
+        )}
       </section>
     </div>
   );
