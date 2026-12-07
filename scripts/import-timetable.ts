@@ -274,6 +274,12 @@ async function ensureRules(): Promise<void> {
       severity: 'ERRO',
     },
     {
+      code: 'ROOM_REQUIREMENT_UNMAPPED',
+      name: 'Pedido de Sala por Rever',
+      description: 'O pedido original de sala não foi mapeado para um tipo ou característica reconhecida.',
+      severity: 'AVISO',
+    },
+    {
       code: 'MISSING_ROOM',
       name: 'Sala Não Atribuída',
       description: 'Aula que necessita de sala mas ainda não tem nenhuma atribuída.',
