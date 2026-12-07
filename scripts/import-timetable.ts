@@ -244,6 +244,12 @@ async function ensureRules(): Promise<void> {
       severity: 'ERRO',
     },
     {
+      code: 'CLASS_OVERLAP',
+      name: 'Sem Sobreposição da Turma',
+      description: 'Uma turma/coorte de estudantes não pode ter aulas coincidentes no mesmo horário.',
+      severity: 'ERRO',
+    },
+    {
       code: 'ROOM_OVERLAP',
       name: 'Sem Sobreposição de Salas',
       description: 'Uma sala não pode estar atribuída a duas aulas no mesmo intervalo de tempo.',
