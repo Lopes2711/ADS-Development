@@ -671,10 +671,7 @@ export async function previewProfessorConflictAction(
  * do cenário; se o serviço de salas estiver indisponível, a alteração
  * temporal mantém-se e a resposta explica essa limitação.
  */
-export async function optimizeSplitShiftScenarioAction(
-  scheduleId: string,
-  splitShiftId: string,
-): Promise<{
+type ScenarioTimeOptimizationResult = {
   deltaMinutes: number;
   movedLessons: number;
   beforeViolations: number;
@@ -687,51 +684,85 @@ export async function optimizeSplitShiftScenarioAction(
     changedCount: number;
   } | null;
   roomOptimizationError: string | null;
-}> {
+};
+
+async function optimizeScenarioTimeActionInternal(
+  scheduleId: string,
+  target: { splitShiftId?: string; lessonId?: string },
+): Promise<ScenarioTimeOptimizationResult> {
+  if (Boolean(target.splitShiftId) === Boolean(target.lessonId)) {
+    throw new Error('Indica um grupo B ou uma aula específica para otimizar.');
+  }
+
   const mainSchedule = await getMainSchedule();
   const scenario = await prisma.schedule.findFirst({
     where: {
       id: scheduleId,
       parentScheduleId: mainSchedule.id,
       isMain: false,
-      scenarioType: 'SPLIT_SHIFT',
+      scenarioType: target.splitShiftId ? 'SPLIT_SHIFT' : 'CHANGE_PROFESSOR',
     },
   });
   if (!scenario) {
-    throw new Error('O cenário de desdobramento não existe ou não pertence ao horário oficial atual.');
+    throw new Error('O cenário não existe ou não pertence ao horário oficial atual.');
   }
 
-  const targetShift = await prisma.shift.findFirst({
-    where: {
-      id: splitShiftId,
-      parentShiftId: { not: null },
-      name: { endsWith: '-B' },
-      lessons: { some: { scheduleId: scenario.id } },
-    },
-    include: {
-      parentShift: true,
-    },
-  });
-  if (!targetShift) {
-    throw new Error('O grupo B selecionado não pertence a este cenário.');
-  }
+  let targetShiftParentId: string | null = null;
+  let movableLessons;
 
-  const movableLessons = await prisma.lesson.findMany({
-    where: {
-      scheduleId: scenario.id,
-      shiftId: targetShift.id,
-    },
-    include: {
-      shift: {
-        select: {
-          id: true,
-          className: true,
-          parentShiftId: true,
+  if (target.splitShiftId) {
+    const targetShift = await prisma.shift.findFirst({
+      where: {
+        id: target.splitShiftId,
+        parentShiftId: { not: null },
+        name: { endsWith: '-B' },
+        lessons: { some: { scheduleId: scenario.id } },
+      },
+    });
+    if (!targetShift) {
+      throw new Error('O grupo B selecionado não pertence a este cenário.');
+    }
+
+    targetShiftParentId = targetShift.parentShiftId;
+    movableLessons = await prisma.lesson.findMany({
+      where: {
+        scheduleId: scenario.id,
+        shiftId: targetShift.id,
+      },
+      include: {
+        shift: {
+          select: {
+            id: true,
+            className: true,
+            parentShiftId: true,
+          },
         },
       },
-    },
-    orderBy: { startTime: 'asc' },
-  });
+      orderBy: { startTime: 'asc' },
+    });
+  } else {
+    const targetLesson = await prisma.lesson.findFirst({
+      where: {
+        id: target.lessonId,
+        scheduleId: scenario.id,
+      },
+      include: {
+        shift: {
+          select: {
+            id: true,
+            className: true,
+            parentShiftId: true,
+          },
+        },
+      },
+    });
+    if (!targetLesson) {
+      throw new Error('A aula selecionada não pertence a este cenário.');
+    }
+
+    targetShiftParentId = targetLesson.shift.parentShiftId;
+    movableLessons = [targetLesson];
+  }
   if (movableLessons.length === 0) {
     throw new Error('O grupo B não contém aulas que possam ser deslocadas.');
   }
@@ -804,7 +835,7 @@ export async function optimizeSplitShiftScenarioAction(
     const sharesClass = [...targetClassNames].some((name) => fixedClassNames.has(name));
     const siblingSplitGroups =
       fixed.shift.parentShiftId !== null &&
-      fixed.shift.parentShiftId === targetShift.parentShiftId;
+      fixed.shift.parentShiftId === targetShiftParentId;
 
     return (
       (fixed.professorId !== null && targetProfessorIds.has(fixed.professorId)) ||
@@ -997,8 +1028,8 @@ export async function optimizeSplitShiftScenarioAction(
     const secondClasses = (second.shift.className ?? '')
       .split(',').map((name) => name.trim().toLocaleLowerCase()).filter(Boolean);
     const siblingGroups =
-      second.shift.parentShiftId !== null &&
-      second.shift.parentShiftId === first.shift.parentShiftId;
+      targetShiftParentId !== null &&
+      second.shift.parentShiftId === targetShiftParentId;
 
     return (
       first.shiftId === second.shiftId ||
@@ -1074,4 +1105,19 @@ export async function optimizeSplitShiftScenarioAction(
     roomOptimization,
     roomOptimizationError,
   };
+}
+
+
+export async function optimizeSplitShiftScenarioAction(
+  scheduleId: string,
+  splitShiftId: string,
+): Promise<ScenarioTimeOptimizationResult> {
+  return optimizeScenarioTimeActionInternal(scheduleId, { splitShiftId });
+}
+
+export async function optimizeScenarioLessonTimeAction(
+  scheduleId: string,
+  lessonId: string,
+): Promise<ScenarioTimeOptimizationResult> {
+  return optimizeScenarioTimeActionInternal(scheduleId, { lessonId });
 }
