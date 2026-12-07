@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
 import { RuleToggle } from '@/components/RuleToggle';
 import { RuleParameterEditor } from '@/components/RuleParameterEditor';
+import { PageHeader } from '@/components/PageHeader';
 
 // @next-codemod-ignore
 export const instant = false;
@@ -9,7 +10,7 @@ export const instant = false;
 const PAGE_SIZE = 50;
 
 type RegrasPageProps = {
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<{ page?: string; severity?: string }>;
 };
 
 export default async function RegrasPage({ searchParams }: RegrasPageProps) {
@@ -18,14 +19,29 @@ export default async function RegrasPage({ searchParams }: RegrasPageProps) {
   const safeRequestedPage = Number.isFinite(requestedPage) && requestedPage > 0
     ? requestedPage
     : 1;
+  const severity = params.severity === 'ERRO' || params.severity === 'AVISO'
+    ? params.severity
+    : 'TODOS';
+  const violationWhere = severity === 'TODOS' ? {} : { severity };
 
-  const violationWhere = {};
-  const [rules, totalViolations] = await Promise.all([
+  const [rules, counts] = await Promise.all([
     prisma.rule.findMany({ orderBy: { code: 'asc' } }),
-    prisma.violation.count({ where: violationWhere }),
+    prisma.violation.groupBy({
+      by: ['severity'],
+      _count: { _all: true },
+    }),
   ]);
 
-  const pageCount = Math.max(1, Math.ceil(totalViolations / PAGE_SIZE));
+  const errorCount = counts.find((item) => item.severity === 'ERRO')?._count._all ?? 0;
+  const warningCount = counts.find((item) => item.severity === 'AVISO')?._count._all ?? 0;
+  const totalViolations = errorCount + warningCount;
+  const selectedCount = severity === 'ERRO'
+    ? errorCount
+    : severity === 'AVISO'
+      ? warningCount
+      : totalViolations;
+
+  const pageCount = Math.max(1, Math.ceil(selectedCount / PAGE_SIZE));
   const page = Math.min(safeRequestedPage, pageCount);
 
   const violations = await prisma.violation.findMany({
@@ -55,133 +71,153 @@ export default async function RegrasPage({ searchParams }: RegrasPageProps) {
     skip: (page - 1) * PAGE_SIZE,
   });
 
-  return (
-    <div className="space-y-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Regras &amp; Violações</h1>
-          <p className="text-slate-500 text-sm mt-1">
-            Requisito 2 — Motor de regras e validação de integridade
-          </p>
-        </div>
-        <Link href="/" className="text-sm text-blue-600 hover:underline">&larr; Voltar ao Início</Link>
-      </div>
+  const activeRules = rules.filter((rule) => rule.isActive).length;
+  const queryForPage = (nextPage: number) =>
+    '/regras?page=' + nextPage + (severity === 'TODOS' ? '' : '&severity=' + severity);
 
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold text-slate-900">
-          Regras configuradas ({rules.length})
-        </h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+  return (
+    <div>
+      <PageHeader
+        title="Problemas"
+        description="Problemas encontrados no horário oficial e nas simulações. Ajusta as regras quando necessário."
+      />
+
+      <details className="mb-5 overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3.5 text-sm font-medium text-slate-800 hover:bg-slate-50">
+          <span>Configurar regras <span className="ml-1 text-slate-500">({activeRules} ativas de {rules.length})</span></span>
+          <span aria-hidden="true" className="text-slate-400">⌄</span>
+        </summary>
+        <div className="divide-y divide-slate-100 border-t border-slate-200">
           {rules.map((rule) => (
-            <div key={rule.id} className="bg-white border border-slate-200 rounded-lg p-4 space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700">
-                  {rule.code}
-                </span>
-                <span className="text-xs font-semibold text-slate-600">
-                  {rule.isActive ? 'Ativa' : 'Inativa'}
-                </span>
+            <div key={rule.id} className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-semibold text-slate-900">{rule.name}</h2>
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                    {rule.code}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-5 text-slate-600">{rule.description}</p>
+                {rule.code === 'MAX_3H_CONSECUTIVAS' && (
+                  <div className="mt-3 max-w-md">
+                    <RuleParameterEditor
+                      ruleId={rule.id}
+                      initialMinutes={(() => {
+                        try {
+                          const parsed: unknown = JSON.parse(rule.parameters ?? '{}');
+                          if (
+                            typeof parsed === 'object' &&
+                            parsed !== null &&
+                            'maxDurationMinutes' in parsed &&
+                            typeof parsed.maxDurationMinutes === 'number' &&
+                            Number.isFinite(parsed.maxDurationMinutes)
+                          ) {
+                            return parsed.maxDurationMinutes;
+                          }
+                        } catch {
+                          // O motor de regras utiliza 180 minutos como valor predefinido.
+                        }
+                        return 180;
+                      })()}
+                    />
+                  </div>
+                )}
               </div>
-              <h3 className="font-semibold text-slate-900 text-sm">{rule.name}</h3>
-              <p className="text-xs text-slate-600 leading-relaxed">{rule.description}</p>
-              {rule.code === 'MAX_3H_CONSECUTIVAS' && (
-                <RuleParameterEditor
-                  ruleId={rule.id}
-                  initialMinutes={(() => {
-                    try {
-                      const parsed: unknown = JSON.parse(rule.parameters ?? '{}');
-                      if (
-                        typeof parsed === 'object' &&
-                        parsed !== null &&
-                        'maxDurationMinutes' in parsed &&
-                        typeof parsed.maxDurationMinutes === 'number' &&
-                        Number.isFinite(parsed.maxDurationMinutes)
-                      ) {
-                        return parsed.maxDurationMinutes;
-                      }
-                    } catch {
-                      // O valor inicial usado pelo motor de regras é 180 minutos.
-                    }
-                    return 180;
-                  })()}
-                />
-              )}
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                <span className="text-xs text-slate-500">Severidade: {rule.severity}</span>
+              <div className="flex items-center justify-between gap-3 sm:min-w-24 sm:justify-end">
+                <span className="text-xs text-slate-500">{rule.isActive ? 'Ativa' : 'Inativa'}</span>
                 <RuleToggle ruleId={rule.id} isActive={rule.isActive} />
               </div>
             </div>
           ))}
         </div>
-      </section>
+      </details>
 
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-end justify-between gap-2">
+      <section>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900">
-              Violações detetadas ({totalViolations.toLocaleString('pt-PT')})
-            </h2>
-            <p className="text-xs text-slate-500 mt-1">
-              As violações são apresentadas por horário/cenário. A página carrega {PAGE_SIZE} registos de cada vez.
+            <h2 className="text-lg font-semibold text-slate-950">Problemas detetados</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              {selectedCount.toLocaleString('pt-PT')} resultados
             </p>
           </div>
-          <span className="text-xs text-slate-500">Página {page} de {pageCount}</span>
+          <div className="flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1 text-xs">
+            {([
+              { value: 'TODOS', label: 'Todos', count: totalViolations },
+              { value: 'ERRO', label: 'Erros', count: errorCount },
+              { value: 'AVISO', label: 'Avisos', count: warningCount },
+            ] as const).map((filter) => (
+              <Link
+                key={filter.value}
+                href={filter.value === 'TODOS' ? '/regras' : '/regras?severity=' + filter.value}
+                aria-current={severity === filter.value ? 'page' : undefined}
+                className={'rounded-md px-3 py-2 transition ' +
+                  (severity === filter.value
+                    ? 'bg-slate-900 font-medium text-white'
+                    : 'text-slate-600 hover:bg-slate-100')}
+              >
+                {filter.label} ({filter.count.toLocaleString('pt-PT')})
+              </Link>
+            ))}
+          </div>
         </div>
 
-        {totalViolations === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-lg p-5 text-sm text-slate-500">
-            Não existem violações para os horários atualmente avaliados.
+        {selectedCount === 0 ? (
+          <div className="mt-4 rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">
+            Não existem problemas nesta categoria.
           </div>
         ) : (
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden divide-y divide-slate-100">
+          <div className="mt-4 divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
             {violations.map((violation) => (
-              <div key={violation.id} className="p-4 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className={'text-xs font-bold px-2 py-0.5 rounded ' +
-                    (violation.severity === 'ERRO'
-                      ? 'bg-rose-100 text-rose-700'
-                      : 'bg-amber-100 text-amber-800')}>
-                    {violation.severity}
-                  </span>
-                  <span className="font-semibold text-sm text-slate-900">
-                    {violation.lesson.shift.course.acronym} — {violation.lesson.shift.name}
-                  </span>
-                  {violation.ruleCode && (
-                    <span className="text-xs font-mono text-slate-400">[{violation.ruleCode}]</span>
-                  )}
+              <article key={violation.id} className="px-4 py-4">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={'rounded px-2 py-1 text-[11px] font-semibold ' +
+                        (violation.severity === 'ERRO'
+                          ? 'bg-rose-50 text-rose-800'
+                          : 'bg-amber-50 text-amber-800')}>
+                        {violation.severity === 'ERRO' ? 'Erro' : 'Aviso'}
+                      </span>
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        {violation.lesson.shift.course.acronym} · {violation.lesson.shift.name}
+                      </h3>
+                    </div>
+                    <p className="mt-2 text-sm text-slate-700">{violation.description}</p>
+                    {violation.relatedLesson && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Também envolve {violation.relatedLesson.shift.course.acronym} · {violation.relatedLesson.shift.name}
+                      </p>
+                    )}
+                    <p className="mt-2 text-xs text-slate-500">
+                      {violation.schedule.name}
+                      {violation.ruleCode ? ' · ' + violation.ruleCode : ''}
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-xs text-slate-500 sm:text-right">
+                    {violation.lesson.room?.name ?? (violation.lesson.requiresRoom ? 'Sem sala' : 'Sem sala necessária')}
+                    {violation.lesson.professor?.name ? ' · ' + violation.lesson.professor.name : ''}
+                  </div>
                 </div>
-                <p className="text-xs text-slate-500">Horário: {violation.schedule.name}</p>
-                <p className="text-sm text-slate-700">{violation.description}</p>
-                {violation.relatedLesson && (
-                  <p className="text-xs text-slate-500">
-                    Outra aula envolvida: {violation.relatedLesson.shift.course.acronym} — {violation.relatedLesson.shift.name}
-                  </p>
-                )}
-                <div className="text-xs text-slate-500 flex flex-wrap gap-4 mt-1">
-                  <span>Docente: {violation.lesson.professor?.name ?? 'Não atribuído'}</span>
-                  <span>Sala: {violation.lesson.room?.name ?? 'Sem sala'}</span>
-                </div>
-              </div>
+              </article>
             ))}
           </div>
         )}
 
         {pageCount > 1 && (
-          <nav aria-label="Paginação das violações" className="flex items-center justify-between pt-2">
+          <nav aria-label="Paginação dos problemas" className="mt-4 flex items-center justify-between">
             {page > 1 ? (
-              <Link href={'/regras?page=' + (page - 1)} className="text-sm text-blue-600 hover:underline">
-                &larr; Anterior
+              <Link href={queryForPage(page - 1)} className="text-sm font-medium text-blue-700 hover:text-blue-900">
+                ← Anterior
               </Link>
             ) : <span />}
             <span className="text-xs text-slate-500">
               {((page - 1) * PAGE_SIZE + 1).toLocaleString('pt-PT')}–
-              {Math.min(page * PAGE_SIZE, totalViolations).toLocaleString('pt-PT')}
-              {' de '}
-              {totalViolations.toLocaleString('pt-PT')}
+              {Math.min(page * PAGE_SIZE, selectedCount).toLocaleString('pt-PT')}
+              {' de '}{selectedCount.toLocaleString('pt-PT')}
             </span>
             {page < pageCount ? (
-              <Link href={'/regras?page=' + (page + 1)} className="text-sm text-blue-600 hover:underline">
-                Seguinte &rarr;
+              <Link href={queryForPage(page + 1)} className="text-sm font-medium text-blue-700 hover:text-blue-900">
+                Seguinte →
               </Link>
             ) : <span />}
           </nav>
