@@ -38,6 +38,7 @@ interface AdHocSimulatorProps {
 
 export function AdHocSimulator({ shifts, professors, lessons }: AdHocSimulatorProps) {
   const [isPending, startTransition] = useTransition();
+  const [feedback, setFeedback] = useState<string | null>(null);
 
   // Tab state: 'split' | 'professor'
   const [activeTab, setActiveTab] = useState<'split' | 'professor'>('split');
@@ -77,15 +78,27 @@ export function AdHocSimulator({ shifts, professors, lessons }: AdHocSimulatorPr
 
   const handleSplitShift = () => {
     if (!selectedShiftId) return;
+    setFeedback(null);
     startTransition(async () => {
-      await splitShiftAction(selectedShiftId);
+      try {
+        const scenarioId = await splitShiftAction(selectedShiftId);
+        setFeedback('Simulação criada (' + scenarioId.slice(0, 8) + '). O horário oficial não foi alterado. Consulta o resultado na secção de cenários.');
+      } catch (error) {
+        setFeedback(error instanceof Error ? error.message : 'Não foi possível criar a simulação.');
+      }
     });
   };
 
   const handleChangeProfessor = () => {
     if (!selectedLessonId || !selectedProfId) return;
+    setFeedback(null);
     startTransition(async () => {
-      await changeProfessorAction(selectedLessonId, selectedProfId);
+      try {
+        const scenarioId = await changeProfessorAction(selectedLessonId, selectedProfId);
+        setFeedback('Simulação criada (' + scenarioId.slice(0, 8) + '). O horário oficial não foi alterado. Consulta o resultado na secção de cenários.');
+      } catch (error) {
+        setFeedback(error instanceof Error ? error.message : 'Não foi possível criar a simulação.');
+      }
     });
   };
 
@@ -172,7 +185,7 @@ export function AdHocSimulator({ shifts, professors, lessons }: AdHocSimulatorPr
               disabled={isPending || !selectedShift}
               className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm transition shadow-sm cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
             >
-              <span>{isPending ? 'A processar desdobramento...' : '✂️ Confirmar Desdobramento do Turno'}</span>
+              <span>{isPending ? 'A criar simulação...' : '✂️ Criar Simulação de Desdobramento'}</span>
             </button>
           </div>
 
@@ -180,7 +193,7 @@ export function AdHocSimulator({ shifts, professors, lessons }: AdHocSimulatorPr
           <div className="bg-gradient-to-br from-slate-900 to-slate-800 text-white p-6 rounded-xl border border-slate-700 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base text-white flex items-center gap-2">
-                <span>📊</span> Avaliação de Impacto da Mudança
+                <span>📊</span> Avaliação Preliminar de Impacto da Mudança
               </h3>
               <span className="text-[11px] px-2 py-0.5 rounded bg-blue-500/30 text-blue-300 border border-blue-400/30 font-semibold">
                 Requisito 8
@@ -215,7 +228,7 @@ export function AdHocSimulator({ shifts, professors, lessons }: AdHocSimulatorPr
                 </div>
 
                 <div className="p-3 rounded-lg bg-blue-950/60 border border-blue-800/80 text-[11px] text-blue-200">
-                  <span className="font-semibold text-white">Impacto na Qualidade Global:</span> Redução de sobrelotação, eliminação de 1 violação crítica de capacidade e melhor rácio docente/aluno.
+                  <span className="font-semibold text-white">Impacto na Qualidade Global:</span> Redução da dimensão dos grupos. A mudança só fica válida quando os conflitos temporais e a alocação das salas forem resolvidos.
                 </div>
               </div>
             ) : null}
@@ -282,7 +295,7 @@ export function AdHocSimulator({ shifts, professors, lessons }: AdHocSimulatorPr
               disabled={isPending || !selectedLessonId || !selectedProfId}
               className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm transition shadow-sm cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
             >
-              <span>{isPending ? 'A atualizar docente...' : '💾 Gravar Mudança de Professor'}</span>
+              <span>{isPending ? 'A criar simulação...' : 'Simular Mudança de Docente'}</span>
             </button>
           </div>
 
@@ -338,6 +351,18 @@ export function AdHocSimulator({ shifts, professors, lessons }: AdHocSimulatorPr
               )}
             </div>
           </div>
+        </div>
+      )}
+      {feedback && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900"
+        >
+          {feedback}
+          <a href="#cenarios" className="ml-2 font-semibold underline">
+            Ver cenários
+          </a>
         </div>
       )}
     </div>
