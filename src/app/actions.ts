@@ -241,3 +241,183 @@ export async function changeProfessorAction(
   refreshSchedulePages();
   return scenarioId;
 }
+
+/**
+ * Executa o otimizador CP-SAT para atribuir salas a todas as aulas do horário oficial.
+ * Atribuições são aplicadas apenas se a resposta corresponder à fotografia do horário
+ * que foi enviada ao solver, evitando substituir alterações concorrentes.
+ */
+export async function optimizeRoomAllocationAction(): Promise<{
+  status: string;
+  assignedCount: number;
+  unassignedCount: number;
+  changedCount: number;
+}> {
+  const mainSchedule = await getMainSchedule();
+  const solverUrl = process.env.ROOM_SOLVER_URL?.replace(/\/$/, '');
+
+  if (!solverUrl) {
+    throw new Error(
+      'O serviço de otimização não está configurado. Define ROOM_SOLVER_URL e inicia o serviço em solver/.',
+    );
+  }
+
+  const [lessons, rooms] = await Promise.all([
+    prisma.lesson.findMany({
+      where: { scheduleId: mainSchedule.id },
+      include: { shift: { include: { requiredFeatures: true } } },
+      orderBy: { startTime: 'asc' },
+    }),
+    prisma.room.findMany({ include: { features: true } }),
+  ]);
+
+  if (lessons.length === 0) {
+    return { status: 'EMPTY', assignedCount: 0, unassignedCount: 0, changedCount: 0 };
+  }
+
+  const payload = {
+    lessons: lessons.map((lesson) => ({
+      id: lesson.id,
+      start_time: lesson.startTime.getTime(),
+      end_time: lesson.endTime.getTime(),
+      enrolled_students: lesson.shift.enrolledStudents,
+      required_room_type: lesson.shift.roomTypeReq,
+      required_features: lesson.shift.requiredFeatures.map((feature) => feature.name),
+      current_room_id: lesson.roomId,
+    })),
+    rooms: rooms.map((room) => ({
+      id: room.id,
+      name: room.name,
+      capacity: room.capacity,
+      type: room.type,
+      features: room.features.map((feature) => feature.name),
+    })),
+    max_time_seconds: 30,
+    num_search_workers: 8,
+  };
+
+  let solverResponse: Response;
+  try {
+    solverResponse = await fetch(solverUrl + '/solve/rooms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(45_000),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Erro de ligação desconhecido.';
+    throw new Error('Não foi possível contactar o serviço CP-SAT: ' + message);
+  }
+
+  if (!solverResponse.ok) {
+    const detail = await solverResponse.text();
+    throw new Error('O serviço de otimização devolveu um erro: ' + detail.slice(0, 500));
+  }
+
+  const result = await solverResponse.json() as {
+    status: string;
+    assigned_count: number;
+    unassigned_count: number;
+    assignments: { lesson_id: string; room_id: string | null; status: string }[];
+  };
+
+  if (result.status !== 'OPTIMAL' && result.status !== 'FEASIBLE') {
+    throw new Error('O solver não encontrou uma solução utilizável (' + result.status + ').');
+  }
+
+  if (!Array.isArray(result.assignments) || result.assignments.length !== lessons.length) {
+    throw new Error('A resposta do solver não contém uma atribuição para todas as aulas.');
+  }
+
+  const lessonsById = new Map(lessons.map((lesson) => [lesson.id, lesson]));
+  const roomsById = new Map(rooms.map((room) => [room.id, room]));
+  const seenLessonIds = new Set<string>();
+  const updates: { lessonId: string; roomId: string | null }[] = [];
+
+  for (const assignment of result.assignments) {
+    const lesson = lessonsById.get(assignment.lesson_id);
+    if (!lesson || seenLessonIds.has(assignment.lesson_id)) {
+      throw new Error('O solver devolveu aulas desconhecidas ou duplicadas.');
+    }
+    seenLessonIds.add(assignment.lesson_id);
+
+    if (assignment.room_id !== null) {
+      const room = roomsById.get(assignment.room_id);
+      if (!room) throw new Error('O solver devolveu uma sala inexistente.');
+
+      const requiredFeatures = new Set(
+        lesson.shift.requiredFeatures.map((feature) => feature.name.trim().toLocaleLowerCase()),
+      );
+      const availableFeatures = new Set(
+        room.features.map((feature) => feature.name.trim().toLocaleLowerCase()),
+      );
+      const hasAllFeatures = [...requiredFeatures].every((feature) => availableFeatures.has(feature));
+
+      if (
+        room.capacity < lesson.shift.enrolledStudents ||
+        !hasAllFeatures
+      ) {
+        throw new Error('O solver devolveu uma sala incompatível com a aula ' + lesson.id + '.');
+      }
+    }
+
+    updates.push({ lessonId: assignment.lesson_id, roomId: assignment.room_id });
+  }
+
+  // Confirma que as aulas não foram alteradas enquanto o solver estava a trabalhar.
+  const currentLessons = await prisma.lesson.findMany({
+    where: { scheduleId: mainSchedule.id },
+    select: { id: true, roomId: true, startTime: true, endTime: true },
+  });
+  const snapshot = new Map(lessons.map((lesson) => [
+    lesson.id,
+    {
+      roomId: lesson.roomId,
+      startTime: lesson.startTime.getTime(),
+      endTime: lesson.endTime.getTime(),
+    },
+  ]));
+
+  if (
+    currentLessons.length !== lessons.length ||
+    currentLessons.some((lesson) => {
+      const original = snapshot.get(lesson.id);
+      return !original ||
+        original.roomId !== lesson.roomId ||
+        original.startTime !== lesson.startTime.getTime() ||
+        original.endTime !== lesson.endTime.getTime();
+    })
+  ) {
+    throw new Error('O horário foi alterado durante a otimização. Executa novamente para obter uma solução atualizada.');
+  }
+
+  const changedUpdates = updates.filter(
+    (update) => snapshot.get(update.lessonId)?.roomId !== update.roomId,
+  );
+
+  if (changedUpdates.length > 0) {
+    await prisma.$transaction(async (transaction) => {
+      const batchSize = 100;
+      for (let index = 0; index < changedUpdates.length; index += batchSize) {
+        const batch = changedUpdates.slice(index, index + batchSize);
+        await Promise.all(batch.map((update) =>
+          transaction.lesson.update({
+            where: { id: update.lessonId },
+            data: { roomId: update.roomId },
+          }),
+        ));
+      }
+    }, { maxWait: 10_000, timeout: 120_000 });
+  }
+
+  await evaluateScheduleRules(mainSchedule.id);
+  refreshSchedulePages();
+
+  return {
+    status: result.status,
+    assignedCount: result.assigned_count,
+    unassignedCount: result.unassigned_count,
+    changedCount: changedUpdates.length,
+  };
+}
