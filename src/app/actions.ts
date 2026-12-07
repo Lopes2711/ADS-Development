@@ -2,7 +2,6 @@
 
 import { prisma } from '@/lib/prisma';
 import { evaluateScheduleRules } from '@/lib/ruleEngine';
-import { seedDatabase } from '@/lib/seed';
 import { revalidatePath } from 'next/cache';
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
@@ -27,12 +26,6 @@ function refreshSchedulePages() {
   revalidatePath('/alocacao');
   revalidatePath('/mudancas');
   revalidatePath('/importar');
-}
-
-/** Ação para semear a base de dados com o cenário de teste inicial. */
-export async function seedDataAction(): Promise<void> {
-  await seedDatabase();
-  refreshSchedulePages();
 }
 
 /** Reavalia as regras de todos os horários existentes. */
