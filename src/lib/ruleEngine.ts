@@ -195,13 +195,28 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
     // Regra das três horas: soma blocos consecutivos do mesmo turno/UC no mesmo dia.
     // Turnos diferentes da mesma UC não são agregados, pois podem corresponder a grupos
     // de estudantes distintos e até decorrer em paralelo.
-    const lessonsByShiftAndDay = new Map<string, typeof lessons>();
+    const lessonsByCourseCohortAndDay = new Map<string, typeof lessons>();
     for (const lesson of lessons) {
       const dayKey = lesson.date.toISOString().slice(0, 10);
-      const key = lesson.shiftId + '|' + dayKey;
-      const group = lessonsByShiftAndDay.get(key) ?? [];
+
+      // Turnos diferentes da mesma UC e da mesma coorte contam para o mesmo
+      // bloco consecutivo. Os grupos criados por desdobramento mantêm-se
+      // separados através do respetivo identificador de turno filho.
+      const cohortKey = lesson.shift.parentShiftId
+        ? 'split:' + lesson.shiftId
+        : lesson.shift.className
+          ? 'class:' + lesson.shift.className
+              .split(',')
+              .map((name) => name.trim().toLocaleLowerCase())
+              .filter(Boolean)
+              .sort()
+              .join(',')
+          : 'shift:' + lesson.shiftId;
+
+      const key = lesson.shift.courseId + '|' + cohortKey + '|' + dayKey;
+      const group = lessonsByCourseCohortAndDay.get(key) ?? [];
       group.push(lesson);
-      lessonsByShiftAndDay.set(key, group);
+      lessonsByCourseCohortAndDay.set(key, group);
     }
 
     const maxDurationRule = ruleMap.get('MAX_3H_CONSECUTIVAS');
@@ -224,7 +239,7 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
         }
       }
 
-      for (const group of lessonsByShiftAndDay.values()) {
+      for (const group of lessonsByCourseCohortAndDay.values()) {
         group.sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
 
         let block: typeof lessons = [];
@@ -245,7 +260,7 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
               'MAX_3H_CONSECUTIVAS',
               firstLesson,
               'O bloco consecutivo de ' + firstLesson.shift.course.acronym +
-                ' (' + firstLesson.shift.name + ') dura ' +
+                ' (' + (firstLesson.shift.className ?? firstLesson.shift.name) + ') dura ' +
                 (durationMinutes / 60).toLocaleString('pt-PT', { maximumFractionDigits: 2 }) +
                 ' horas, ultrapassando o limite de ' + (maxDurationMinutes / 60) + ' horas.',
               'ERRO',
