@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, useTransition } from 'react';
-import { allocateRoomAction } from '@/app/actions';
+import { allocateRoomAction } from '@/app/actions/rooms';
 
 interface CandidateRoom {
   id: string;
