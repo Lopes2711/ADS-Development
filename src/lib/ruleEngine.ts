@@ -264,14 +264,21 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
     }
 
     // Conflitos temporais: docente, turno e sala.
+    // As aulas estão ordenadas por início. Quando a próxima aula começa
+    // depois do fim da aula atual, podemos terminar a pesquisa desse bloco.
+    // Isto evita comparar todas as 26 mil aulas entre si.
     for (let i = 0; i < lessons.length; i++) {
       const first = lessons[i];
+      const firstEnd = first.endTime.getTime();
 
       for (let j = i + 1; j < lessons.length; j++) {
         const second = lessons[j];
+        const secondStart = second.startTime.getTime();
+        if (secondStart >= firstEnd) break;
+
         const overlaps =
           first.startTime.getTime() < second.endTime.getTime() &&
-          second.startTime.getTime() < first.endTime.getTime();
+          secondStart < firstEnd;
 
         if (!overlaps) continue;
 
@@ -327,18 +334,23 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
       });
 
       if (drafts.length > 0) {
-        await transaction.violation.createMany({
-          data: drafts.map((violation) => ({
-            scheduleId: schedule.id,
-            lessonId: violation.lessonId,
-            relatedLessonId: violation.relatedLessonId ?? null,
-            ruleCode: violation.ruleCode,
-            description: violation.description,
-            severity: violation.severity,
-          })),
-        });
+        const violationData = drafts.map((violation) => ({
+          scheduleId: schedule.id,
+          lessonId: violation.lessonId,
+          relatedLessonId: violation.relatedLessonId ?? null,
+          ruleCode: violation.ruleCode,
+          description: violation.description,
+          severity: violation.severity,
+        }));
+
+        const batchSize = 500;
+        for (let index = 0; index < violationData.length; index += batchSize) {
+          await transaction.violation.createMany({
+            data: violationData.slice(index, index + batchSize),
+          });
+        }
       }
-    });
+    }, { maxWait: 10000, timeout: 120000 });
 
     const errors = drafts.filter((violation) => violation.severity === 'ERRO').length;
     const warnings = drafts.filter((violation) => violation.severity === 'AVISO').length;
