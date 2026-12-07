@@ -7,10 +7,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "seed": "node_modules/.bin/jiti prisma/seed.ts",
-    "import:timetable": "node_modules/.bin/jiti scripts/import-timetable.ts",
-    "test:csv": "node_modules/.bin/jiti scripts/tests/csv.test.ts",
-    "test:importer": "node_modules/.bin/jiti scripts/tests/importer-smoke.test.ts"
+    "seed": "jiti prisma/seed.ts",
+    "import:timetable": "jiti scripts/import-timetable.ts",
+    "test:csv": "jiti scripts/tests/csv.test.ts",
+    "test:importer": "jiti scripts/tests/importer-smoke.test.ts"
   },
   "dependencies": {
     "next": "16.4.2",
