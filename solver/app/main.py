@@ -20,8 +20,9 @@ class LessonInput(BaseModel):
     start_time: int
     end_time: int
     enrolled_students: int = Field(ge=0)
-    required_room_type: str | None = None
+    required_room_types: list[str] = Field(default_factory=list)
     required_features: list[str] = Field(default_factory=list)
+    requires_room: bool = True
     current_room_id: str | None = None
 
     @property
@@ -39,7 +40,7 @@ class RoomSolveRequest(BaseModel):
 class RoomAssignment(BaseModel):
     lesson_id: str
     room_id: str | None
-    status: Literal["ASSIGNED", "UNASSIGNED"]
+    status: Literal["ASSIGNED", "UNASSIGNED", "NOT_REQUIRED"]
     reason: str | None = None
 
 
@@ -50,6 +51,7 @@ class RoomSolveResponse(BaseModel):
     total_lessons: int
     assigned_count: int
     unassigned_count: int
+    not_required_count: int
     assignments: list[RoomAssignment]
 
 
@@ -71,15 +73,29 @@ def solve_room_allocations(request: RoomSolveRequest) -> RoomSolveResponse:
         if not lesson.has_valid_interval:
             raise ValueError(f"Intervalo temporal inválido na aula {lesson.id}.")
 
+    rooms_by_id = {room.id: room for room in request.rooms}
     candidates: dict[str, list[RoomInput]] = {}
+
     for lesson in request.lessons:
-        required_features = {_normalise(name) for name in lesson.required_features}
-        lesson_candidates = [
-            room
-            for room in request.rooms
-            if room.capacity >= lesson.enrolled_students
-            and required_features.issubset({_normalise(name) for name in room.features})
-        ]
+        if not lesson.requires_room:
+            # Uma atribuição que já existia é preservada, desde que a sala
+            # continue a ter capacidade suficiente. Caso contrário, a aula
+            # fica sem sala porque o CSV indica que não necessita de uma.
+            current_room = rooms_by_id.get(lesson.current_room_id or "")
+            lesson_candidates = (
+                [current_room]
+                if current_room and current_room.capacity >= lesson.enrolled_students
+                else []
+            )
+        else:
+            required_features = {_normalise(name) for name in lesson.required_features}
+            lesson_candidates = [
+                room
+                for room in request.rooms
+                if room.capacity >= lesson.enrolled_students
+                and required_features.issubset({_normalise(name) for name in room.features})
+            ]
+
         candidates[lesson.id] = lesson_candidates
 
     model = cp_model.CpModel()
@@ -87,25 +103,32 @@ def solve_room_allocations(request: RoomSolveRequest) -> RoomSolveResponse:
     unassigned: dict[str, cp_model.IntVar] = {}
     objective_terms = []
 
-    # Every lesson gets one room or is explicitly left unassigned.
+    # Every required lesson gets a room or is explicitly left unassigned.
+    # An already-assigned lesson that does not require a room is preserved
+    # unless this would conflict with a required lesson.
     for lesson in request.lessons:
         choices = []
         unassigned_var = model.new_bool_var(f"unassigned_{lesson.id}")
         unassigned[lesson.id] = unassigned_var
         choices.append(unassigned_var)
-        objective_terms.append(100_000 * unassigned_var)
+
+        if lesson.requires_room:
+            objective_terms.append(100_000 * unassigned_var)
+        elif lesson.current_room_id and candidates[lesson.id]:
+            objective_terms.append(5_000 * unassigned_var)
 
         for room in candidates[lesson.id]:
             variable = model.new_bool_var(f"lesson_{lesson.id}_room_{room.id}")
             assign[(lesson.id, room.id)] = variable
             choices.append(variable)
 
-            # Prefer a matching room type, preserve an existing valid assignment,
-            # then prefer a room with less unused capacity.
             room_cost = 0
             if (
-                lesson.required_room_type
-                and _normalise(room.type) != _normalise(lesson.required_room_type)
+                lesson.required_room_types
+                and not any(
+                    _normalise(room.type) == _normalise(required_type)
+                    for required_type in lesson.required_room_types
+                )
             ):
                 room_cost += 1_000
             if lesson.current_room_id and lesson.current_room_id != room.id:
@@ -119,7 +142,6 @@ def solve_room_allocations(request: RoomSolveRequest) -> RoomSolveResponse:
         model.add_exactly_one(choices)
 
     # Sweep-line conflict detection: only compare lessons whose intervals overlap.
-    # This avoids generating all possible lesson pairs for large timetables.
     sorted_lessons = sorted(request.lessons, key=lambda item: item.start_time)
     active: list[LessonInput] = []
     for lesson in sorted_lessons:
@@ -150,13 +172,18 @@ def solve_room_allocations(request: RoomSolveRequest) -> RoomSolveResponse:
             solver_time_seconds=solver.wall_time,
             total_lessons=len(request.lessons),
             assigned_count=0,
-            unassigned_count=len(request.lessons),
+            unassigned_count=sum(lesson.requires_room for lesson in request.lessons),
+            not_required_count=sum(not lesson.requires_room for lesson in request.lessons),
             assignments=[
                 RoomAssignment(
                     lesson_id=lesson.id,
                     room_id=None,
-                    status="UNASSIGNED",
-                    reason="O solver não encontrou uma solução dentro do limite definido.",
+                    status="UNASSIGNED" if lesson.requires_room else "NOT_REQUIRED",
+                    reason=(
+                        "O solver não encontrou uma solução dentro do limite definido."
+                        if lesson.requires_room
+                        else "Esta aula está marcada como não necessitando de sala."
+                    ),
                 )
                 for lesson in request.lessons
             ],
@@ -164,6 +191,8 @@ def solve_room_allocations(request: RoomSolveRequest) -> RoomSolveResponse:
 
     assignments: list[RoomAssignment] = []
     assigned_count = 0
+    unassigned_count = 0
+    not_required_count = 0
 
     for lesson in request.lessons:
         selected_room_id = next(
@@ -184,7 +213,18 @@ def solve_room_allocations(request: RoomSolveRequest) -> RoomSolveResponse:
                     status="ASSIGNED",
                 )
             )
+        elif not lesson.requires_room:
+            not_required_count += 1
+            assignments.append(
+                RoomAssignment(
+                    lesson_id=lesson.id,
+                    room_id=None,
+                    status="NOT_REQUIRED",
+                    reason="Esta aula está marcada como não necessitando de sala.",
+                )
+            )
         else:
+            unassigned_count += 1
             reason = (
                 "Não existe sala com capacidade e características compatíveis."
                 if not candidates[lesson.id]
@@ -205,14 +245,15 @@ def solve_room_allocations(request: RoomSolveRequest) -> RoomSolveResponse:
         solver_time_seconds=solver.wall_time,
         total_lessons=len(request.lessons),
         assigned_count=assigned_count,
-        unassigned_count=len(request.lessons) - assigned_count,
+        unassigned_count=unassigned_count,
+        not_required_count=not_required_count,
         assignments=assignments,
     )
 
 
 app = FastAPI(
     title="ISCTE Timetable Optimizer",
-    version="0.1.0",
+    version="0.2.0",
     description="Global room allocation with Google OR-Tools CP-SAT.",
 )
 
