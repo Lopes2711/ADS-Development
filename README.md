@@ -4,6 +4,12 @@ Aplicação web para gerir horários académicos, validar regras, sugerir/alocar
 
 ## Funcionalidades
 
+### Interface
+- Navegação principal reduzida a Resumo, Horário, Problemas, Salas e Simulações.
+- Importação de dados disponível como ação secundária.
+- Formulários e detalhes avançados são apresentados apenas quando necessários.
+
+
 ### Requisito 2 — Modelo de dados e validação
 - Modelo relacional em Prisma/SQLite para unidades curriculares, turnos, aulas, docentes, salas, características, regras, horários e violações.
 - Ativação/desativação de regras.
@@ -211,20 +217,24 @@ ADS-Development/
 ├── solver/
 │   ├── app/main.py
 │   ├── tests/test_solver.py
-│   ├── Dockerfile
 │   └── requirements.txt
 ├── src/
 │   ├── app/
-│   │   ├── actions.ts
+│   │   ├── actions/
+│   │   │   ├── rules.ts
+│   │   │   ├── rooms.ts
+│   │   │   ├── scenarios.ts
+│   │   │   ├── professors.ts
+│   │   │   └── shared.ts
 │   │   ├── horarios/
 │   │   ├── regras/
 │   │   ├── alocacao/
 │   │   └── mudancas/
 │   ├── components/
+│   │   └── PageHeader.tsx
 │   └── lib/
 │       ├── prisma.ts
-│       ├── ruleEngine.ts
-│       └── seed.ts
+│       └── ruleEngine.ts
 ├── .env.example
 └── package.json
 ```
