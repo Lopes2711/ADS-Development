@@ -336,6 +336,14 @@ export async function optimizeRoomAllocationAction(scheduleId?: string): Promise
         if (configured.length > 0) return configured;
         return lesson.shift.requiredFeatures.map((feature) => feature.name);
       })(),
+      room_requirement_unmapped: Boolean(
+        lesson.requiresRoom &&
+        lesson.roomRequest?.trim() &&
+        parseStringArray(lesson.requiredRoomTypes).length === 0 &&
+        !lesson.shift.roomTypeReq &&
+        parseStringArray(lesson.requiredFeatures).length === 0 &&
+        lesson.shift.requiredFeatures.length === 0
+      ),
       requires_room: lesson.requiresRoom,
       current_room_id: lesson.roomId,
     })),
