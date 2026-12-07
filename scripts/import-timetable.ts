@@ -743,7 +743,7 @@ async function main(): Promise<void> {
     skippedMissingDate,
     skippedInvalidTime,
     courses: courseData.length,
-    shifts: shiftData.length,
+    shifts: shiftEntries.length,
     rooms: importedRoomMap.size,
     catalogueRooms: roomRows.length,
     placeholderRooms: placeholderRooms.size,
