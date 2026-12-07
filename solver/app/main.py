@@ -313,3 +313,239 @@ def solve_rooms(request: RoomSolveRequest) -> RoomSolveResponse:
         return solve_room_allocations(request)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+class TimedLessonInput(BaseModel):
+    id: str
+    date_key: str
+    start_time: int
+    end_time: int
+    shift_id: str
+    professor_id: str | None = None
+    room_id: str | None = None
+
+
+class ShiftTimeSolveRequest(BaseModel):
+    movable_lessons: list[TimedLessonInput]
+    fixed_lessons: list[TimedLessonInput]
+    min_delta_minutes: int = Field(default=-480, ge=-720, le=720)
+    max_delta_minutes: int = Field(default=480, ge=-720, le=720)
+    step_minutes: int = Field(default=15, ge=5, le=60)
+    day_start_minute: int = Field(default=480, ge=0, le=1439)
+    day_end_minute: int = Field(default=1320, ge=1, le=1440)
+    max_time_seconds: int = Field(default=10, ge=1, le=60)
+
+
+class ShiftTimeSolveResponse(BaseModel):
+    status: str
+    delta_minutes: int | None
+    solver_time_seconds: float
+    movable_lessons: int
+    assignments: list[dict[str, int | str]]
+
+
+def _intervals_overlap(
+    first_start: int,
+    first_end: int,
+    second_start: int,
+    second_end: int,
+) -> bool:
+    return first_start < second_end and second_start < first_end
+
+
+def _lessons_share_resource(
+    first: TimedLessonInput,
+    second: TimedLessonInput,
+) -> bool:
+    return (
+        first.shift_id == second.shift_id
+        or (
+            first.professor_id is not None
+            and first.professor_id == second.professor_id
+        )
+        or (
+            first.room_id is not None
+            and first.room_id == second.room_id
+        )
+    )
+
+
+def solve_shift_time(request: ShiftTimeSolveRequest) -> ShiftTimeSolveResponse:
+    """Finds one common time displacement for a set of related lesson occurrences."""
+    if not request.movable_lessons:
+        raise ValueError("É necessário indicar pelo menos uma aula a deslocar.")
+
+    lesson_ids = [lesson.id for lesson in request.movable_lessons]
+    if len(lesson_ids) != len(set(lesson_ids)):
+        raise ValueError("Os identificadores das aulas a deslocar têm de ser únicos.")
+
+    fixed_ids = [lesson.id for lesson in request.fixed_lessons]
+    if len(fixed_ids) != len(set(fixed_ids)) or set(lesson_ids).intersection(fixed_ids):
+        raise ValueError("As aulas fixas têm de ser distintas das aulas a deslocar.")
+
+    for lesson in [*request.movable_lessons, *request.fixed_lessons]:
+        if lesson.end_time <= lesson.start_time:
+            raise ValueError(f"Intervalo temporal inválido na aula {lesson.id}.")
+
+    if request.min_delta_minutes > request.max_delta_minutes:
+        raise ValueError("O intervalo de deslocamento mínimo/máximo é inválido.")
+    if request.day_start_minute >= request.day_end_minute:
+        raise ValueError("O período diário permitido é inválido.")
+
+    candidates = list(
+        range(
+            request.min_delta_minutes,
+            request.max_delta_minutes + 1,
+            request.step_minutes,
+        )
+    )
+    feasible_deltas: list[int] = []
+
+    for delta in candidates:
+        delta_ms = delta * 60_000
+        shifted = [
+            (
+                lesson,
+                lesson.start_time + delta_ms,
+                lesson.end_time + delta_ms,
+            )
+            for lesson in request.movable_lessons
+        ]
+
+        # All occurrences of the target shift use the same displacement and
+        # must remain within the same calendar day and the permitted day window.
+        within_day = True
+        for lesson, start, end in shifted:
+            original_day_start = lesson.start_time - (
+                (lesson.start_time // 86_400_000) * 86_400_000
+            )
+            start_minute = (start - (start // 86_400_000) * 86_400_000) // 60_000
+            end_minute = (end - (end // 86_400_000) * 86_400_000) // 60_000
+
+            if (
+                start // 86_400_000 != lesson.start_time // 86_400_000
+                or end // 86_400_000 != lesson.end_time // 86_400_000
+                or start_minute < request.day_start_minute
+                or end_minute > request.day_end_minute
+            ):
+                within_day = False
+                break
+
+        if not within_day:
+            continue
+
+        collision = False
+
+        # Do not place moved lessons over fixed lessons sharing a teacher,
+        # room or student shift on the same calendar date.
+        for moved, shifted_start, shifted_end in shifted:
+            for fixed in request.fixed_lessons:
+                if moved.date_key != fixed.date_key:
+                    continue
+                if not _lessons_share_resource(moved, fixed):
+                    continue
+                if _intervals_overlap(
+                    shifted_start,
+                    shifted_end,
+                    fixed.start_time,
+                    fixed.end_time,
+                ):
+                    collision = True
+                    break
+            if collision:
+                break
+
+        if collision:
+            continue
+
+        # Also protect against collisions between two moved occurrences
+        # that happen on the same date.
+        if not collision:
+            for index, (first, first_start, first_end) in enumerate(shifted):
+                for second, second_start, second_end in shifted[index + 1:]:
+                    if first.date_key != second.date_key:
+                        continue
+                    if not _lessons_share_resource(first, second):
+                        continue
+                    if _intervals_overlap(
+                        first_start,
+                        first_end,
+                        second_start,
+                        second_end,
+                    ):
+                        collision = True
+                        break
+                if collision:
+                    break
+
+        if not collision:
+            feasible_deltas.append(delta)
+
+    if not feasible_deltas:
+        return ShiftTimeSolveResponse(
+            status="INFEASIBLE",
+            delta_minutes=None,
+            solver_time_seconds=0.0,
+            movable_lessons=len(request.movable_lessons),
+            assignments=[],
+        )
+
+    # CP-SAT chooses among feasible common offsets. The primary objective is
+    # minimal timetable perturbation (absolute minutes); the secondary term
+    # makes ties deterministic by preferring the earlier alternative.
+    model = cp_model.CpModel()
+    choice_vars = {
+        delta: model.new_bool_var(f"delta_{delta}")
+        for delta in feasible_deltas
+    }
+    model.add_exactly_one(list(choice_vars.values()))
+    model.minimize(
+        sum(
+            (abs(delta) * 1000 + delta + 720) * variable
+            for delta, variable in choice_vars.items()
+        )
+    )
+
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = request.max_time_seconds
+    solver.parameters.num_search_workers = 1
+    status = solver.solve(model)
+
+    if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return ShiftTimeSolveResponse(
+            status=solver.status_name(status),
+            delta_minutes=None,
+            solver_time_seconds=solver.wall_time,
+            movable_lessons=len(request.movable_lessons),
+            assignments=[],
+        )
+
+    selected_delta = next(
+        delta
+        for delta, variable in choice_vars.items()
+        if solver.boolean_value(variable)
+    )
+    delta_ms = selected_delta * 60_000
+
+    return ShiftTimeSolveResponse(
+        status=solver.status_name(status),
+        delta_minutes=selected_delta,
+        solver_time_seconds=solver.wall_time,
+        movable_lessons=len(request.movable_lessons),
+        assignments=[
+            {
+                "lesson_id": lesson.id,
+                "start_time": lesson.start_time + delta_ms,
+                "end_time": lesson.end_time + delta_ms,
+            }
+            for lesson in request.movable_lessons
+        ],
+    )
+
+
+@app.post("/solve/shift-time", response_model=ShiftTimeSolveResponse)
+def solve_shift_time_endpoint(request: ShiftTimeSolveRequest) -> ShiftTimeSolveResponse:
+    try:
+        return solve_shift_time(request)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
