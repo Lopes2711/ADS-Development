@@ -422,3 +422,51 @@ def test_sibling_split_groups_can_run_in_parallel_when_resources_differ():
 
     assert result.status == "OPTIMAL"
     assert result.delta_minutes == 0
+
+
+def test_unmapped_room_requirement_preserves_current_room_instead_of_guessing():
+    request = RoomSolveRequest(
+        lessons=[
+            LessonInput(
+                id="lesson-a",
+                start_time=1796634000000,
+                end_time=1796641200000,
+                enrolled_students=20,
+                room_requirement_unmapped=True,
+                current_room_id="room-a",
+            )
+        ],
+        rooms=[
+            RoomInput(id="room-a", name="A", capacity=30, type="Normal"),
+            RoomInput(id="room-b", name="B", capacity=30, type="Laboratório"),
+        ],
+    )
+
+    result = solve_room_allocations(request)
+
+    assert result.assigned_count == 1
+    assert result.assignments[0].room_id == "room-a"
+
+
+def test_unmapped_room_requirement_without_current_room_stays_unassigned():
+    request = RoomSolveRequest(
+        lessons=[
+            LessonInput(
+                id="lesson-a",
+                start_time=1796634000000,
+                end_time=1796641200000,
+                enrolled_students=20,
+                room_requirement_unmapped=True,
+            )
+        ],
+        rooms=[
+            RoomInput(id="room-a", name="A", capacity=30, type="Normal"),
+            RoomInput(id="room-b", name="B", capacity=30, type="Laboratório"),
+        ],
+    )
+
+    result = solve_room_allocations(request)
+
+    assert result.assigned_count == 0
+    assert result.unassigned_count == 1
+    assert result.assignments[0].room_id is None
