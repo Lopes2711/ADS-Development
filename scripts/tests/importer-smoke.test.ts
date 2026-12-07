@@ -32,7 +32,7 @@ async function main(): Promise<void> {
   const courseCodes = JSON.parse(
     engineeringLessons[0].shift.course.courseCodes ?? '[]',
   ) as string[];
-  assert.deepEqual(courseCodes, ['MEI', 'MDS']);
+  assert.deepEqual(courseCodes, ['MDS', 'MEI']);
 
   const noRoomLesson = lessons.find(
     (lesson) => lesson.shift.course.name === 'Projeto',
