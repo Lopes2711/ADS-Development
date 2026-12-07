@@ -90,7 +90,9 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
       const rule = ruleMap.get(ruleCode);
       if (!rule) return;
 
-      const severity: Severity = rule.severity === 'AVISO' ? 'AVISO' : fallbackSeverity;
+      const severity: Severity = rule.severity === 'ERRO' || rule.severity === 'AVISO'
+        ? rule.severity
+        : fallbackSeverity;
       drafts.push({
         lessonId: lesson.id,
         relatedLessonId: relatedLesson?.id,
