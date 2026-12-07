@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections import defaultdict
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
@@ -72,7 +71,6 @@ def solve_room_allocations(request: RoomSolveRequest) -> RoomSolveResponse:
         if not lesson.has_valid_interval:
             raise ValueError(f"Intervalo temporal inválido na aula {lesson.id}.")
 
-    rooms_by_id = {room.id: room for room in request.rooms}
     candidates: dict[str, list[RoomInput]] = {}
     for lesson in request.lessons:
         required_features = {_normalise(name) for name in lesson.required_features}
