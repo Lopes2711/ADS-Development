@@ -8,7 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "postinstall": "prisma skills sync || exit 0",
-    "seed": "node_modules/.bin/jiti prisma/seed.ts"
+    "seed": "node_modules/.bin/jiti prisma/seed.ts",
+    "import:timetable": "node_modules/.bin/jiti scripts/import-timetable.ts",
+    "test:csv": "node_modules/.bin/jiti scripts/tests/csv.test.ts"
   },
   "dependencies": {
     "next": "16.4.2",
