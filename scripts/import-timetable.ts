@@ -23,6 +23,7 @@ const REQUIRED_TIMETABLE_HEADERS = [
   'Características da sala pedida para a aula',
   'Sala da aula',
   'Lotação',
+  'Características reais da sala',
 ];
 
 const REQUIRED_ROOM_HEADERS = [
@@ -303,32 +304,8 @@ async function deletePreviousImport(): Promise<void> {
     });
   }
 
-  const importedCourses = await prisma.course.findMany({
-    where: { acronym: { startsWith: 'CSVUC_' } },
-    select: { id: true },
-  });
-  const importedCourseIds = importedCourses.map((course) => course.id);
-
-  if (importedCourseIds.length > 0) {
-    const importedShifts = await prisma.shift.findMany({
-      where: { courseId: { in: importedCourseIds } },
-      select: { id: true },
-    });
-    const importedShiftIds = importedShifts.map((shift) => shift.id);
-
-    if (importedShiftIds.length > 0) {
-      await prisma.shift.deleteMany({
-        where: { parentShiftId: { in: importedShiftIds } },
-      });
-      await prisma.shift.deleteMany({
-        where: { id: { in: importedShiftIds } },
-      });
-    }
-
-    await prisma.course.deleteMany({
-      where: { id: { in: importedCourseIds } },
-    });
-  }
+  // Course and shift records are synchronised below using stable import keys.
+  // They are not deleted here, so other schedules that reference them are preserved.
 }
 
 async function main(): Promise<void> {
@@ -491,7 +468,6 @@ async function main(): Promise<void> {
   // Build deterministic course and shift IDs so that the importer can recreate
   // the same dataset cleanly without relying on auto-generated database IDs.
   const courseEntries = [...courseInfo.entries()].sort(([a], [b]) => a.localeCompare(b, 'pt'));
-  const courseIds = new Map<string, string>();
   const usedAcronyms = new Set<string>();
   const courseData = courseEntries.map(([name, codes]) => {
     let acronym = acronymForCourse(name);
@@ -501,33 +477,95 @@ async function main(): Promise<void> {
       suffix += 1;
     }
     usedAcronyms.add(acronym);
-    const id = randomUUID();
-    courseIds.set(name, id);
     return {
-      id,
+      id: randomUUID(),
       name,
       acronym,
       courseCodes: JSON.stringify([...codes].sort()),
     };
   });
 
+  const existingCourses = await prisma.course.findMany({
+    where: { acronym: { in: courseData.map((course) => course.acronym) } },
+  });
+  const existingCourseByAcronym = new Map(
+    existingCourses.map((course) => [course.acronym, course]),
+  );
+  const courseIds = new Map<string, string>();
+  const coursesToCreate = [];
+
+  for (const course of courseData) {
+    const existing = existingCourseByAcronym.get(course.acronym);
+    const id = existing?.id ?? course.id;
+    courseIds.set(course.name, id);
+
+    if (!existing) {
+      coursesToCreate.push(course);
+    } else if (
+      existing.name !== course.name ||
+      existing.courseCodes !== course.courseCodes
+    ) {
+      await prisma.course.update({
+        where: { id: existing.id },
+        data: { name: course.name, courseCodes: course.courseCodes },
+      });
+    }
+  }
+
+  if (coursesToCreate.length > 0) {
+    await prisma.course.createMany({ data: coursesToCreate });
+  }
+
   const shiftEntries = [...shiftInfo.values()].sort((a, b) =>
     (a.courseName + a.name).localeCompare(b.courseName + b.name, 'pt'),
   );
   const shiftIds = new Map<string, string>();
-  const shiftData = shiftEntries.map((shift) => {
-    const id = randomUUID();
-    shiftIds.set(shift.courseName + '\u0000' + shift.name, id);
-    return {
+  const importedCourseIds = [...courseIds.values()];
+  const existingShifts = await prisma.shift.findMany({
+    where: {
+      courseId: { in: importedCourseIds },
+      parentShiftId: null,
+    },
+  });
+  const existingShiftByKey = new Map(
+    existingShifts.map((shift) => [
+      shift.courseId + '\u0000' + shift.name,
+      shift,
+    ]),
+  );
+  const shiftsToCreate = [];
+
+  for (const shift of shiftEntries) {
+    const courseId = courseIds.get(shift.courseName)!;
+    const key = shift.courseName + '\u0000' + shift.name;
+    const existing = existingShiftByKey.get(courseId + '\u0000' + shift.name);
+    const id = existing?.id ?? randomUUID();
+    shiftIds.set(key, id);
+
+    const data = {
       id,
       name: shift.name,
       type: shift.type,
       className: shift.className,
       enrolledStudents: shift.enrolledStudents,
       roomTypeReq: null,
-      courseId: courseIds.get(shift.courseName)!,
+      courseId,
     };
-  });
+
+    if (!existing) {
+      shiftsToCreate.push(data);
+    } else if (
+      existing.type !== shift.type ||
+      existing.className !== shift.className ||
+      existing.enrolledStudents !== shift.enrolledStudents
+    ) {
+      await prisma.shift.update({ where: { id: existing.id }, data });
+    }
+  }
+
+  if (shiftsToCreate.length > 0) {
+    await prisma.shift.createMany({ data: shiftsToCreate });
+  }
 
   // Preserve all source rooms as strings. Some identifiers resemble scientific
   // notation, e.g. "1,00E+02", and must not be interpreted as numbers.
@@ -594,11 +632,7 @@ async function main(): Promise<void> {
   await ensureRules();
   await deletePreviousImport();
 
-  // All course and shift records are replaced together with the example import.
-  // Existing real/demo room records are updated by name, never deleted.
-  await prisma.course.createMany({ data: courseData });
-  await prisma.shift.createMany({ data: shiftData });
-
+  // Existing rooms are updated by exact name; unrelated rooms are never deleted.
   const featureIds = new Map<string, string>();
   for (const featureName of roomFeatureColumns) {
     const feature = await prisma.roomFeature.upsert({
