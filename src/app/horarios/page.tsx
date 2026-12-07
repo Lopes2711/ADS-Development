@@ -23,26 +23,26 @@ export default async function HorariosPage({ searchParams }: HorariosPageProps) 
     orderBy: { createdAt: 'asc' },
   });
 
-  const [totalLessons, lessons] = mainSchedule
-    ? await Promise.all([
-        prisma.lesson.count({ where: { scheduleId: mainSchedule.id } }),
-        prisma.lesson.findMany({
-          where: { scheduleId: mainSchedule.id },
-          include: {
-            shift: { include: { course: true } },
-            room: true,
-            professor: true,
-            violations: true,
-          },
-          orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
-          take: PAGE_SIZE,
-          skip: (safeRequestedPage - 1) * PAGE_SIZE,
-        }),
-      ])
-    : [0, []];
+  const totalLessons = mainSchedule
+    ? await prisma.lesson.count({ where: { scheduleId: mainSchedule.id } })
+    : 0;
 
   const pageCount = Math.max(1, Math.ceil(totalLessons / PAGE_SIZE));
   const page = Math.min(safeRequestedPage, pageCount);
+  const lessons = mainSchedule && totalLessons > 0
+    ? await prisma.lesson.findMany({
+        where: { scheduleId: mainSchedule.id },
+        include: {
+          shift: { include: { course: true } },
+          room: true,
+          professor: true,
+          violations: true,
+        },
+        orderBy: [{ startTime: 'asc' }, { id: 'asc' }],
+        take: PAGE_SIZE,
+        skip: (page - 1) * PAGE_SIZE,
+      })
+    : [];
 
   const getDayName = (date: Date) => [
     'Domingo',
