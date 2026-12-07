@@ -323,6 +323,8 @@ class TimedLessonInput(BaseModel):
     shift_id: str
     professor_id: str | None = None
     room_id: str | None = None
+    class_names: list[str] = Field(default_factory=list)
+    parent_shift_id: str | None = None
 
 
 class ShiftTimeSolveRequest(BaseModel):
@@ -357,6 +359,17 @@ def _lessons_share_resource(
     first: TimedLessonInput,
     second: TimedLessonInput,
 ) -> bool:
+    sibling_split_groups = (
+        first.parent_shift_id is not None
+        and first.parent_shift_id == second.parent_shift_id
+    )
+    shared_class = (
+        not sibling_split_groups
+        and bool(
+            {_normalise(name) for name in first.class_names}
+            & {_normalise(name) for name in second.class_names}
+        )
+    )
     return (
         first.shift_id == second.shift_id
         or (
@@ -367,6 +380,7 @@ def _lessons_share_resource(
             first.room_id is not None
             and first.room_id == second.room_id
         )
+        or shared_class
     )
 
 
