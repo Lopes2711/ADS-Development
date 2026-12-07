@@ -58,6 +58,7 @@ model Course {
   degree      String?  // Ex: "Licenciatura em Engenharia Informática"
   year        Int?     // Ex: 1, 2 ou 3 (para validar sobreposição de aulas do mesmo ano)
   semester    Int?     // Ex: 1 ou 2
+  courseCodes String?  // JSON array com os códigos de curso associados a esta UC
 
   shifts      Shift[]
 }
@@ -89,8 +90,9 @@ model ProfessorUnavailability {
 // Representa um Turno/Turma de uma UC (Ex: "MEA1", "PL1")
 model Shift {
   id               String        @id @default(uuid())
-  name             String        // Ex: "PL1", "PL1A"
+  name             String        // Código do turno (campo Turno do CSV)
   type             String?       // Ex: "T", "TP", "PL"
+  className        String?       // Turma/coorte associada ao turno
   enrolledStudents Int           // Requisito 4: Número de estudantes inscritos
   roomTypeReq      String?       // Requisito 4: Tipo de sala exigida (Ex: "Laboratório")
 
@@ -116,7 +118,8 @@ model Room {
   name        String        @unique // Ex: "C1.03", "Auditório C"
   building    String?       // Ex: "Edifício 1"
   capacity    Int           // Requisito 4: Lotação da sala
-  type        String        // Ex: "Normal", "Laboratório", "Anfiteatro"
+  examCapacity Int?         // Lotação para exames, quando disponibilizada pelo catálogo
+  type        String        // Categoria normalizada: Normal, Laboratório, Anfiteatro, etc.
 
   features    RoomFeature[] @relation("RoomFeatures")
   lessons     Lesson[]
@@ -139,6 +142,10 @@ model Lesson {
   date               DateTime    // Data da aula
   startTime          DateTime    // Hora de início
   endTime            DateTime    // Hora de fim
+  roomRequest        String?     // Texto original da característica pedida no CSV
+  requiredRoomTypes  String?     // JSON array de tipos de sala aceites
+  requiredFeatures   String?     // JSON array de características obrigatórias por aula
+  requiresRoom       Boolean     @default(true)
 
   // Relação com o cenário/versão de horário
   schedule           Schedule    @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
