@@ -4,6 +4,8 @@ import { prisma } from '@/lib/prisma';
 import { evaluateScheduleRules } from '@/lib/ruleEngine';
 import { seedDatabase } from '@/lib/seed';
 import { revalidatePath } from 'next/cache';
+import { randomUUID } from 'node:crypto';
+import type { Prisma } from '@prisma/client';
 
 /** Revalida as páginas que apresentam informação sobre horários e violações. */
 function refreshSchedulePages() {
@@ -62,6 +64,22 @@ async function getMainSchedule() {
     throw new Error('Ainda não existe um horário principal para criar uma simulação.');
   }
   return schedule;
+}
+
+/**
+ * Insere cópias em lotes para evitar milhares de operações individuais
+ * quando o horário contém muitas aulas.
+ */
+async function insertLessonsInBatches(
+  transaction: Prisma.TransactionClient,
+  rows: Prisma.LessonCreateManyInput[],
+): Promise<void> {
+  const batchSize = 500;
+  for (let index = 0; index < rows.length; index += batchSize) {
+    await transaction.lesson.createMany({
+      data: rows.slice(index, index + batchSize),
+    });
+  }
 }
 
 /**
@@ -135,35 +153,38 @@ export async function splitShiftAction(shiftId: string): Promise<string> {
       where: { scheduleId: mainSchedule.id },
       orderBy: { startTime: 'asc' },
     });
+    const copiedLessons: Prisma.LessonCreateManyInput[] = [];
+
     for (const lesson of lessons) {
       const isSelectedShift = lesson.shiftId === shift.id;
-      await transaction.lesson.create({
-        data: {
+      copiedLessons.push({
+        id: randomUUID(),
+        date: lesson.date,
+        startTime: lesson.startTime,
+        endTime: lesson.endTime,
+        scheduleId: scenario.id,
+        shiftId: isSelectedShift ? shiftA.id : lesson.shiftId,
+        roomId: lesson.roomId,
+        professorId: lesson.professorId,
+      });
+
+      if (isSelectedShift) {
+        copiedLessons.push({
+          id: randomUUID(),
           date: lesson.date,
           startTime: lesson.startTime,
           endTime: lesson.endTime,
           scheduleId: scenario.id,
-          shiftId: isSelectedShift ? shiftA.id : lesson.shiftId,
-          roomId: lesson.roomId,
+          shiftId: shiftB.id,
+          roomId: null,
           professorId: lesson.professorId,
-        },
-      });
-      if (isSelectedShift) {
-        await transaction.lesson.create({
-          data: {
-            date: lesson.date,
-            startTime: lesson.startTime,
-            endTime: lesson.endTime,
-            scheduleId: scenario.id,
-            shiftId: shiftB.id,
-            roomId: null,
-            professorId: lesson.professorId,
-          },
         });
       }
     }
+
+    await insertLessonsInBatches(transaction, copiedLessons);
     return scenario.id;
-  });
+  }, { maxWait: 10000, timeout: 60000 });
   await evaluateScheduleRules(scenarioId);
   refreshSchedulePages();
   return scenarioId;
@@ -202,21 +223,20 @@ export async function changeProfessorAction(
       where: { scheduleId: mainSchedule.id },
       orderBy: { startTime: 'asc' },
     });
-    for (const lesson of lessons) {
-      await transaction.lesson.create({
-        data: {
-          date: lesson.date,
-          startTime: lesson.startTime,
-          endTime: lesson.endTime,
-          scheduleId: scenario.id,
-          shiftId: lesson.shiftId,
-          roomId: lesson.roomId,
-          professorId: lesson.id === lessonId ? newProfessorId : lesson.professorId,
-        },
-      });
-    }
+    const copiedLessons: Prisma.LessonCreateManyInput[] = lessons.map((lesson) => ({
+      id: randomUUID(),
+      date: lesson.date,
+      startTime: lesson.startTime,
+      endTime: lesson.endTime,
+      scheduleId: scenario.id,
+      shiftId: lesson.shiftId,
+      roomId: lesson.roomId,
+      professorId: lesson.id === lessonId ? newProfessorId : lesson.professorId,
+    }));
+
+    await insertLessonsInBatches(transaction, copiedLessons);
     return scenario.id;
-  });
+  }, { maxWait: 10000, timeout: 60000 });
   await evaluateScheduleRules(scenarioId);
   refreshSchedulePages();
   return scenarioId;
