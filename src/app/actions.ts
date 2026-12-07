@@ -1201,6 +1201,7 @@ export async function assignProfessorToShiftAction(
     where: {
       scheduleId: mainSchedule.id,
       shiftId,
+      professorId: null,
     },
     data: { professorId },
   });
