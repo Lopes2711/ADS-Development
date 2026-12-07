@@ -21,7 +21,7 @@ async function main(): Promise<void> {
       room: { include: { features: true } },
     },
   });
-  assert.equal(lessons.length, 5, 'As cinco linhas com data válida devem ser importadas.');
+  assert.equal(lessons.length, 7, 'As sete linhas com data válida devem ser importadas.');
 
   const engineeringLessons = lessons.filter(
     (lesson) => lesson.shift.course.name === 'Engenharia de Software',
@@ -48,6 +48,40 @@ async function main(): Promise<void> {
   assert.equal(missingRoomLesson.requiresRoom, true);
   assert.equal(missingRoomLesson.roomId, null);
 
+  const unmappedRequestLesson = lessons.find(
+    (lesson) => lesson.shift.course.name === 'Instalações Especiais',
+  );
+  assert.ok(unmappedRequestLesson);
+  assert.equal(unmappedRequestLesson.requiresRoom, true);
+  assert.equal(unmappedRequestLesson.roomId, null);
+  assert.equal(unmappedRequestLesson.roomRequest, 'Sala para captação');
+
+  const noRoomWithInformationalRoom = lessons.find(
+    (lesson) => lesson.shift.course.name === 'Sem Requisito de Sala',
+  );
+  assert.ok(noRoomWithInformationalRoom);
+  assert.equal(noRoomWithInformationalRoom.requiresRoom, false);
+  assert.ok(noRoomWithInformationalRoom.roomId);
+
+  const tinyInformationalRoom = await prisma.room.findUnique({
+    where: { name: 'TINY-INFO' },
+  });
+  assert.ok(tinyInformationalRoom);
+  assert.equal(tinyInformationalRoom.capacity, 2);
+
+  const noRoomCapacityViolations = await prisma.violation.count({
+    where: {
+      scheduleId: schedule.id,
+      lessonId: noRoomWithInformationalRoom.id,
+      ruleCode: 'ROOM_CAPACITY',
+    },
+  });
+  assert.equal(
+    noRoomCapacityViolations,
+    0,
+    'Uma aula marcada como não necessitando de sala não deve gerar erros de capacidade.',
+  );
+
   const placeholderRoom = await prisma.room.findUnique({
     where: { name: '0S08' },
     include: { features: true },
@@ -63,7 +97,16 @@ async function main(): Promise<void> {
       ruleCode: 'MISSING_ROOM',
     },
   });
-  assert.equal(missingRoomViolations, 1);
+  assert.equal(missingRoomViolations, 2);
+
+  const unmappedRequirementViolations = await prisma.violation.count({
+    where: {
+      scheduleId: schedule.id,
+      lessonId: unmappedRequestLesson.id,
+      ruleCode: 'ROOM_REQUIREMENT_UNMAPPED',
+    },
+  });
+  assert.equal(unmappedRequirementViolations, 1);
 
   const consecutiveViolations = await prisma.violation.count({
     where: {
@@ -88,7 +131,7 @@ async function main(): Promise<void> {
   const importedCourses = await prisma.course.count({
     where: { acronym: { startsWith: 'CSVUC_' } },
   });
-  assert.equal(importedCourses, 4, 'A reimportação não deve duplicar unidades curriculares.');
+  assert.equal(importedCourses, 6, 'A reimportação não deve duplicar unidades curriculares.');
 
   const importedShifts = await prisma.shift.count({
     where: {
@@ -96,7 +139,7 @@ async function main(): Promise<void> {
       parentShiftId: null,
     },
   });
-  assert.equal(importedShifts, 4, 'A reimportação não deve duplicar turnos.');
+  assert.equal(importedShifts, 6, 'A reimportação não deve duplicar turnos.');
 
   process.stdout.write('Timetable importer smoke test passed.\n');
 }
