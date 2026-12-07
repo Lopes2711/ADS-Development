@@ -1,5 +1,17 @@
 import { prisma } from './prisma';
 
+function parseStringArray(value: string | null | undefined): string[] {
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 type Severity = 'ERRO' | 'AVISO';
 
 interface ViolationDraft {
@@ -71,8 +83,8 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
     const lessons = await prisma.lesson.findMany({
       where: { scheduleId: schedule.id },
       include: {
-        shift: { include: { course: true } },
-        room: true,
+        shift: { include: { course: true, requiredFeatures: true } },
+        room: { include: { features: true } },
         professor: true,
       },
       orderBy: { startTime: 'asc' },
@@ -107,13 +119,16 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
     // Regras relativas a cada aula e à respetiva sala.
     for (const lesson of lessons) {
       if (!lesson.room) {
-        addViolation(
-          'MISSING_ROOM',
-          lesson,
-          'A aula de ' + lesson.shift.course.acronym + ' (' + lesson.shift.name +
-            ') ainda não tem sala atribuída (' + lesson.shift.enrolledStudents + ' alunos inscritos).',
-          'AVISO',
-        );
+        if (lesson.requiresRoom) {
+          addViolation(
+            'MISSING_ROOM',
+            lesson,
+            'A aula de ' + lesson.shift.course.acronym + ' (' + lesson.shift.name +
+              ') necessita de sala, mas ainda não tem nenhuma atribuída (' +
+              lesson.shift.enrolledStudents + ' alunos inscritos).',
+            'AVISO',
+          );
+        }
         continue;
       }
 
@@ -128,18 +143,46 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
         );
       }
 
+      const requiredRoomTypes = parseStringArray(lesson.requiredRoomTypes);
+      const effectiveRoomTypes = requiredRoomTypes.length > 0
+        ? requiredRoomTypes
+        : lesson.shift.roomTypeReq ? [lesson.shift.roomTypeReq] : [];
+
       if (
-        lesson.shift.roomTypeReq &&
-        lesson.room.type.trim().toLocaleLowerCase() !==
-          lesson.shift.roomTypeReq.trim().toLocaleLowerCase()
+        effectiveRoomTypes.length > 0 &&
+        !effectiveRoomTypes.some(
+          (type) => type.trim().toLocaleLowerCase() ===
+            lesson.room.type.trim().toLocaleLowerCase(),
+        )
       ) {
         addViolation(
           'ROOM_TYPE',
           lesson,
-          'O turno requer uma sala do tipo "' + lesson.shift.roomTypeReq +
-            '", mas a aula está alocada à sala ' + lesson.room.name +
+          'A aula requer um dos tipos de sala "' + effectiveRoomTypes.join('", "') +
+            '", mas está alocada à sala ' + lesson.room.name +
             ' do tipo "' + lesson.room.type + '".',
           'AVISO',
+        );
+      }
+
+      const lessonRequiredFeatures = parseStringArray(lesson.requiredFeatures);
+      const effectiveRequiredFeatures = lessonRequiredFeatures.length > 0
+        ? lessonRequiredFeatures
+        : lesson.shift.requiredFeatures.map((feature) => feature.name);
+      const availableFeatureNames = new Set(
+        lesson.room.features.map((feature) => feature.name.trim().toLocaleLowerCase()),
+      );
+      const missingFeatures = effectiveRequiredFeatures.filter(
+        (feature) => !availableFeatureNames.has(feature.trim().toLocaleLowerCase()),
+      );
+
+      if (missingFeatures.length > 0) {
+        addViolation(
+          'ROOM_FEATURE_MISSING',
+          lesson,
+          'A sala ' + lesson.room.name + ' não possui as características obrigatórias: ' +
+            missingFeatures.join(', ') + '.',
+          'ERRO',
         );
       }
     }
