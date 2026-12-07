@@ -177,6 +177,7 @@ export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) 
       };
     }).sort((a, b) => {
       if (a.id === lesson.roomId) return -1;
+      if (b.id === lesson.roomId) return 1;
       return b.score - a.score || a.capacity - b.capacity;
     }).slice(0, 8);
   };
