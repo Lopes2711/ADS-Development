@@ -64,13 +64,11 @@ export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) 
   };
 
   const [
-    pendingCount,
     noRoomRequiredCount,
     rooms,
     occupiedLessons,
     candidateTotal,
   ] = await Promise.all([
-    prisma.lesson.count({ where: { scheduleId: mainSchedule.id, requiresRoom: true, roomId: null } }),
     prisma.lesson.count({ where: { scheduleId: mainSchedule.id, requiresRoom: false } }),
     prisma.room.findMany({
       include: { features: true },
