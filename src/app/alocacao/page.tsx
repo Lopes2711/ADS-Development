@@ -227,16 +227,6 @@ export default async function AlocacaoPage({ searchParams }: AlocacaoPageProps) 
                 lesson,
                 hasUnmappedRoomRequirement,
               );
-              const isCapacityOk = lesson.room
-                ? lesson.room.capacity >= lesson.shift.enrolledStudents
-                : false;
-              const isTypeOk =
-                requiredRoomTypes.length === 0 ||
-                requiredRoomTypes.some(
-                  (type) => lesson.room?.type.trim().toLocaleLowerCase() ===
-                    type.trim().toLocaleLowerCase(),
-                );
-
               return (
                 <article
                   key={lesson.id}
