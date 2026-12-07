@@ -4,6 +4,7 @@ import { AdHocSimulator } from '@/components/AdHocSimulator';
 import { ScenarioRepairButton } from '@/components/ScenarioRepairButton';
 import { RoomOptimizationButton } from '@/components/RoomOptimizationButton';
 import { ProfessorManager } from '@/components/ProfessorManager';
+import { PageHeader } from '@/components/PageHeader';
 
 // @next-codemod-ignore
 export const instant = false;
@@ -128,16 +129,11 @@ export default async function MudancasPage() {
 
   return (
     <div className="space-y-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Mudanças Ad-hoc &amp; Impacto</h1>
-          <p className="text-slate-500 text-sm mt-1">
-            Requisito 8 — Simular alterações e avaliar o respetivo impacto sem modificar o horário oficial
-          </p>
-          <p className="text-xs text-slate-400 mt-1">Horário base: {mainSchedule.name}</p>
-        </div>
-        <Link href="/" className="text-sm text-blue-600 hover:underline">&larr; Voltar ao Início</Link>
-      </div>
+      <PageHeader
+        title="Simulações"
+        description="Testa alterações ao horário e compara o resultado com a versão oficial. As simulações não alteram o horário original."
+      />
+      <p className="-mt-3 mb-5 text-xs text-slate-500">Horário base: {mainSchedule.name}</p>
 
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-slate-900">Criar uma simulação</h2>
@@ -154,13 +150,20 @@ export default async function MudancasPage() {
         )}
       </section>
 
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold text-slate-900">Preparar dados de docentes</h2>
-        <ProfessorManager
-          initialProfessors={simulatorProfessors}
-          shifts={professorManagerShifts}
-        />
-      </section>
+      <details className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <summary className="cursor-pointer list-none px-4 py-3.5 text-sm font-medium text-slate-800 hover:bg-slate-50">
+          Associar docentes às aulas <span className="ml-1 text-slate-500">({professors.length} docentes)</span>
+        </summary>
+        <div className="border-t border-slate-200 p-4">
+          <p className="mb-3 text-xs leading-5 text-slate-500">
+            O ficheiro CSV não inclui docentes. Regista-os aqui e associa-os aos turnos antes de simular alterações de docente.
+          </p>
+          <ProfessorManager
+            initialProfessors={simulatorProfessors}
+            shifts={professorManagerShifts}
+          />
+        </div>
+      </details>
 
       <section id="cenarios" className="space-y-3 scroll-mt-6">
         <div className="flex flex-wrap items-end justify-between gap-2">
@@ -229,6 +232,11 @@ export default async function MudancasPage() {
                       </span>
                     </div>
                   </div>
+                  <details className="border-t border-slate-100 pt-3">
+                    <summary className="cursor-pointer text-xs font-medium text-blue-700 hover:text-blue-900">
+                      Ver opções de resolução e impacto
+                    </summary>
+                    <div className="mt-3 space-y-4">
                   {scenario.scenarioType === 'SPLIT_SHIFT' && (
                     <div className="border-t border-slate-100 pt-3 space-y-3">
                       <div>
@@ -285,6 +293,8 @@ export default async function MudancasPage() {
                       ))}
                     </div>
                   )}
+                </div>
+                  </details>
                 </article>
               );
             })}
