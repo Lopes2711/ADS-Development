@@ -334,7 +334,11 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
           first.shift.parentShiftId !== null &&
           first.shift.parentShiftId === second.shift.parentShiftId;
 
-        if (sharesStudentClass && !siblingSplitGroups) {
+        if (
+          sharesStudentClass &&
+          !siblingSplitGroups &&
+          first.shiftId !== second.shiftId
+        ) {
           addViolation(
             'CLASS_OVERLAP',
             first,
