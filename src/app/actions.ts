@@ -271,7 +271,7 @@ export async function changeProfessorAction(
  * Atribuições são aplicadas apenas se a resposta corresponder à fotografia do horário
  * que foi enviada ao solver, evitando substituir alterações concorrentes.
  */
-export async function optimizeRoomAllocationAction(): Promise<{
+export async function optimizeRoomAllocationAction(scheduleId?: string): Promise<{
   status: string;
   assignedCount: number;
   unassignedCount: number;
@@ -279,6 +279,20 @@ export async function optimizeRoomAllocationAction(): Promise<{
   changedCount: number;
 }> {
   const mainSchedule = await getMainSchedule();
+  const schedule = !scheduleId || scheduleId === mainSchedule.id
+    ? mainSchedule
+    : await prisma.schedule.findFirst({
+        where: {
+          id: scheduleId,
+          parentScheduleId: schedule.id,
+          isMain: false,
+        },
+      });
+
+  if (!schedule) {
+    throw new Error('Só é possível otimizar o horário oficial ou um cenário diretamente associado a ele.');
+  }
+
   const solverUrl = process.env.ROOM_SOLVER_URL?.replace(/\/$/, '');
 
   if (!solverUrl) {
@@ -289,7 +303,7 @@ export async function optimizeRoomAllocationAction(): Promise<{
 
   const [lessons, rooms] = await Promise.all([
     prisma.lesson.findMany({
-      where: { scheduleId: mainSchedule.id },
+      where: { scheduleId: schedule.id },
       include: { shift: { include: { requiredFeatures: true } } },
       orderBy: { startTime: 'asc' },
     }),
@@ -413,7 +427,7 @@ export async function optimizeRoomAllocationAction(): Promise<{
   // Confirma que os dados relevantes não foram alterados enquanto o solver trabalhava.
   const [currentLessons, currentRooms] = await Promise.all([
     prisma.lesson.findMany({
-      where: { scheduleId: mainSchedule.id },
+      where: { scheduleId: schedule.id },
       include: {
         shift: {
           select: {
@@ -540,7 +554,7 @@ export async function optimizeRoomAllocationAction(): Promise<{
     }, { maxWait: 10_000, timeout: 120_000 });
   }
 
-  await evaluateScheduleRules(mainSchedule.id);
+  await evaluateScheduleRules(schedule.id);
   refreshSchedulePages();
 
   return {
