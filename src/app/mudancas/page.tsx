@@ -21,7 +21,7 @@ export default async function MudancasPage() {
     );
   }
 
-  const [shifts, professors, scenarios] = await Promise.all([
+  const [shifts, professors, scenarios, violationGroups] = await Promise.all([
     prisma.shift.findMany({
       where: { lessons: { some: { scheduleId: mainSchedule.id } } },
       include: { course: true },
@@ -50,7 +50,20 @@ export default async function MudancasPage() {
       orderBy: { createdAt: 'desc' },
       take: 20,
     }),
+    prisma.violation.groupBy({
+      by: ['scheduleId', 'severity'],
+      _count: { _all: true },
+    }),
   ]);
+
+  const violationCounts = new Map<string, { errors: number; warnings: number }>();
+  for (const group of violationGroups) {
+    const current = violationCounts.get(group.scheduleId) ?? { errors: 0, warnings: 0 };
+    if (group.severity === 'ERRO') current.errors = group._count._all;
+    if (group.severity === 'AVISO') current.warnings = group._count._all;
+    violationCounts.set(group.scheduleId, current);
+  }
+  const baselineCounts = violationCounts.get(mainSchedule.id) ?? { errors: 0, warnings: 0 };
 
   const simulatorShifts = shifts.map((shift) => ({
     id: shift.id,
@@ -110,8 +123,9 @@ export default async function MudancasPage() {
         ) : (
           <div className="space-y-4">
             {scenarios.map((scenario) => {
-              const errors = scenario.violations.filter((violation) => violation.severity === 'ERRO').length;
-              const warnings = scenario.violations.filter((violation) => violation.severity === 'AVISO').length;
+              const counts = violationCounts.get(scenario.id) ?? { errors: 0, warnings: 0 };
+              const errorDelta = counts.errors - baselineCounts.errors;
+              const warningDelta = counts.warnings - baselineCounts.warnings;
               const typeLabel = scenario.scenarioType === 'SPLIT_SHIFT'
                 ? 'Desdobramento de turno'
                 : scenario.scenarioType === 'CHANGE_PROFESSOR'
@@ -130,8 +144,14 @@ export default async function MudancasPage() {
                       </p>
                       {scenario.description && <p className="text-sm text-slate-600 mt-2">{scenario.description}</p>}
                     </div>
-                    <div className="flex gap-2 text-xs font-semibold">
-                      <span className="rounded bg-rose-50 text-rose-700 px-2 py-1">{scenario._count.violations.toLocaleString('pt-PT')} erros/avisos</span>
+                    <div className="flex flex-col items-end gap-1 text-xs font-semibold">
+                      <div className="flex gap-2">
+                        <span className="rounded bg-rose-50 text-rose-700 px-2 py-1">{counts.errors.toLocaleString('pt-PT')} erros</span>
+                        <span className="rounded bg-amber-50 text-amber-800 px-2 py-1">{counts.warnings.toLocaleString('pt-PT')} avisos</span>
+                      </div>
+                      <span className="text-[11px] font-normal text-slate-500">
+                        vs. oficial: {errorDelta > 0 ? '+' : ''}{errorDelta} erros · {warningDelta > 0 ? '+' : ''}{warningDelta} avisos
+                      </span>
                     </div>
                   </div>
                   {scenario._count.violations === 0 ? (
@@ -140,7 +160,6 @@ export default async function MudancasPage() {
                     <div className="border-t border-slate-100 pt-3 space-y-2">
                       <p className="text-xs font-semibold text-slate-700">
                         Impacto detetado — a mostrar {scenario.violations.length} de {scenario._count.violations.toLocaleString('pt-PT')} violações
-                        ({errors} erros, {warnings} avisos nesta amostra)
                       </p>
                       {scenario.violations.map((violation) => (
                         <div key={violation.id} className="text-xs flex flex-wrap items-start gap-2">
