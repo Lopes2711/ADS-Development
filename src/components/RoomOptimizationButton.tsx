@@ -3,7 +3,11 @@
 import { useState, useTransition } from 'react';
 import { optimizeRoomAllocationAction } from '@/app/actions';
 
-export function RoomOptimizationButton() {
+interface RoomOptimizationButtonProps {
+  scheduleId?: string;
+}
+
+export function RoomOptimizationButton({ scheduleId }: RoomOptimizationButtonProps) {
   const [isPending, startTransition] = useTransition();
   const [message, setMessage] = useState<string | null>(null);
   const [isError, setIsError] = useState(false);
@@ -13,7 +17,7 @@ export function RoomOptimizationButton() {
     setIsError(false);
     startTransition(async () => {
       try {
-        const result = await optimizeRoomAllocationAction();
+        const result = await optimizeRoomAllocationAction(scheduleId);
         setMessage(
           result.status === 'EMPTY'
             ? 'Não existem aulas para otimizar.'
