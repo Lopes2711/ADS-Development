@@ -23,6 +23,7 @@ class LessonInput(BaseModel):
     required_room_types: list[str] = Field(default_factory=list)
     required_features: list[str] = Field(default_factory=list)
     requires_room: bool = True
+    room_requirement_unmapped: bool = False
     current_room_id: str | None = None
 
     @property
@@ -103,6 +104,15 @@ def solve_room_allocations(request: RoomSolveRequest) -> RoomSolveResponse:
             # A lesson marked as not requiring a room keeps its current room
             # when it has one and remains capacity-compatible. If there is a
             # conflict, the solver may release that room instead.
+            lesson_candidates = (
+                [current_room]
+                if current_room and current_room.capacity >= lesson.enrolled_students
+                else []
+            )
+        elif lesson.room_requirement_unmapped:
+            # Do not invent a room requirement. Preserve an existing room if
+            # its capacity is valid; otherwise leave the lesson unassigned for
+            # manual review until the source request has been mapped.
             lesson_candidates = (
                 [current_room]
                 if current_room and current_room.capacity >= lesson.enrolled_students
