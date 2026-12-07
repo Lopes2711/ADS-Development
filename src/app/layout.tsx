@@ -3,8 +3,8 @@ import './globals.css';
 import { Navbar } from '@/components/Navbar';
 
 export const metadata: Metadata = {
-  title: 'Gestão de Horários ISCTE',
-  description: 'Projeto 1 — Arquitetura e Desenho de Software',
+  title: 'Horários ISCTE',
+  description: 'Consulta e gestão de horários académicos.',
 };
 
 // @next-codemod-ignore
@@ -12,10 +12,10 @@ export const instant = false;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="pt">
-      <body className="min-h-screen bg-slate-50 text-slate-900">
+    <html lang="pt-PT">
+      <body className="min-h-screen bg-slate-50 text-slate-900 antialiased">
         <Navbar />
-        <main className="max-w-4xl mx-auto px-4 py-8">
+        <main className="mx-auto w-full max-w-7xl px-4 py-7 sm:px-6 sm:py-9">
           {children}
         </main>
       </body>
