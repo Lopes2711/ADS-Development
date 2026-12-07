@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { updateMaxConsecutiveDurationAction } from '@/app/actions';
+import { updateMaxConsecutiveDurationAction } from '@/app/actions/rules';
 
 interface RuleParameterEditorProps {
   ruleId: string;
