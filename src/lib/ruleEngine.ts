@@ -98,6 +98,12 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
 
     // Regras relativas a cada aula e à respetiva sala.
     for (const lesson of lessons) {
+      // A fonte pode conter uma sala informativa mesmo quando a aula
+      // está explicitamente marcada como não necessitando de sala.
+      // Nesse caso não se aplicam regras de capacidade/tipo/equipamento;
+      // os conflitos de ocupação continuam a ser verificados abaixo.
+      if (!lesson.requiresRoom) continue;
+
       const configuredRoomTypes = parseStringArray(lesson.requiredRoomTypes);
       const effectiveRoomTypes = configuredRoomTypes.length > 0
         ? configuredRoomTypes
