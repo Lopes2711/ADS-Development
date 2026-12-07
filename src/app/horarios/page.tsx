@@ -91,7 +91,7 @@ export default async function HorariosPage({ searchParams }: HorariosPageProps) 
         <>
           <div className="mb-3 flex items-center justify-between text-xs text-slate-500">
             <span>
-              A mostrar {((page - 1) * PAGE_SIZE + 1).toLocaleString('pt-PT)}–
+              A mostrar {((page - 1) * PAGE_SIZE + 1).toLocaleString('pt-PT')}–
               {Math.min(page * PAGE_SIZE, totalLessons).toLocaleString('pt-PT')}
               {' de '}{totalLessons.toLocaleString('pt-PT')}
             </span>
