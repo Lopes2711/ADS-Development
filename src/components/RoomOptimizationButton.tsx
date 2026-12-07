@@ -19,7 +19,8 @@ export function RoomOptimizationButton() {
             ? 'Não existem aulas para otimizar.'
             : 'Solver ' + result.status + ': ' + result.assignedCount +
               ' aulas com sala, ' + result.unassignedCount +
-              ' sem sala. ' + result.changedCount + ' atribuições alteradas.',
+              ' por atribuir. ' + result.notRequiredCount +
+              ' não necessitam de sala. ' + result.changedCount + ' atribuições alteradas.',
         );
       } catch (error) {
         setIsError(true);
