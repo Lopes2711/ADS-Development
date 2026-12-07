@@ -74,14 +74,35 @@ def solve_room_allocations(request: RoomSolveRequest) -> RoomSolveResponse:
             raise ValueError(f"Intervalo temporal inválido na aula {lesson.id}.")
 
     rooms_by_id = {room.id: room for room in request.rooms}
+
+    # Identify only existing room allocations that already conflict with
+    # another lesson. All other valid allocations are kept as fixed candidates,
+    # reducing the CP-SAT model considerably for large timetables.
+    conflicting_existing_room_lessons: set[str] = set()
+    sorted_for_conflicts = sorted(request.lessons, key=lambda item: item.start_time)
+    active_for_conflicts: list[LessonInput] = []
+
+    for lesson in sorted_for_conflicts:
+        active_for_conflicts = [
+            other for other in active_for_conflicts
+            if other.end_time > lesson.start_time
+        ]
+        if lesson.current_room_id:
+            for other in active_for_conflicts:
+                if other.current_room_id == lesson.current_room_id:
+                    conflicting_existing_room_lessons.add(lesson.id)
+                    conflicting_existing_room_lessons.add(other.id)
+        active_for_conflicts.append(lesson)
+
     candidates: dict[str, list[RoomInput]] = {}
 
     for lesson in request.lessons:
+        current_room = rooms_by_id.get(lesson.current_room_id or "")
+
         if not lesson.requires_room:
-            # Uma atribuição que já existia é preservada, desde que a sala
-            # continue a ter capacidade suficiente. Caso contrário, a aula
-            # fica sem sala porque o CSV indica que não necessita de uma.
-            current_room = rooms_by_id.get(lesson.current_room_id or "")
+            # A lesson marked as not requiring a room keeps its current room
+            # when it has one and remains capacity-compatible. If there is a
+            # conflict, the solver may release that room instead.
             lesson_candidates = (
                 [current_room]
                 if current_room and current_room.capacity >= lesson.enrolled_students
@@ -89,12 +110,24 @@ def solve_room_allocations(request: RoomSolveRequest) -> RoomSolveResponse:
             )
         else:
             required_features = {_normalise(name) for name in lesson.required_features}
-            lesson_candidates = [
+            eligible_rooms = [
                 room
                 for room in request.rooms
                 if room.capacity >= lesson.enrolled_students
                 and required_features.issubset({_normalise(name) for name in room.features})
             ]
+
+            if (
+                current_room
+                and current_room in eligible_rooms
+                and lesson.id not in conflicting_existing_room_lessons
+            ):
+                # Keep valid existing assignments fixed unless they are part of
+                # an existing room/time collision. New lessons still see them
+                # as occupied via the room-conflict constraints below.
+                lesson_candidates = [current_room]
+            else:
+                lesson_candidates = eligible_rooms
 
         candidates[lesson.id] = lesson_candidates
 
@@ -130,10 +163,10 @@ def solve_room_allocations(request: RoomSolveRequest) -> RoomSolveResponse:
                     for required_type in lesson.required_room_types
                 )
             ):
-                room_cost += 1_000
+                room_cost += 2_000
             if lesson.current_room_id and lesson.current_room_id != room.id:
-                room_cost += 100
-            room_cost += min(room.capacity - lesson.enrolled_students, 500)
+                room_cost += 1_000
+            room_cost += min(room.capacity - lesson.enrolled_students, 100)
             objective_terms.append(room_cost * variable)
 
         if not candidates[lesson.id]:
