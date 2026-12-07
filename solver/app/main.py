@@ -416,9 +416,6 @@ def solve_shift_time(request: ShiftTimeSolveRequest) -> ShiftTimeSolveResponse:
         # must remain within the same calendar day and the permitted day window.
         within_day = True
         for lesson, start, end in shifted:
-            original_day_start = lesson.start_time - (
-                (lesson.start_time // 86_400_000) * 86_400_000
-            )
             start_minute = (start - (start // 86_400_000) * 86_400_000) // 60_000
             end_minute = (end - (end // 86_400_000) * 86_400_000) // 60_000
 
@@ -501,7 +498,7 @@ def solve_shift_time(request: ShiftTimeSolveRequest) -> ShiftTimeSolveResponse:
     model.add_exactly_one(list(choice_vars.values()))
     model.minimize(
         sum(
-            (abs(delta) * 1000 + delta + 720) * variable
+            (abs(delta) * 1441 + delta + 720) * variable
             for delta, variable in choice_vars.items()
         )
     )
