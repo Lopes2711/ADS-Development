@@ -52,12 +52,77 @@ export async function toggleRuleAction(ruleId: string, isActive: boolean): Promi
 export async function allocateRoomAction(lessonId: string, roomId: string): Promise<void> {
   const lesson = await prisma.lesson.findUnique({
     where: { id: lessonId },
-    select: { scheduleId: true },
+    include: {
+      shift: { include: { requiredFeatures: true } },
+    },
   });
   if (!lesson) throw new Error('Aula não encontrada.');
-  if (roomId && !(await prisma.room.findUnique({ where: { id: roomId } }))) {
-    throw new Error('Sala não encontrada.');
+
+  if (roomId) {
+    if (!lesson.requiresRoom) {
+      throw new Error('Esta aula está marcada como não necessitando de sala.');
+    }
+
+    const room = await prisma.room.findUnique({
+      where: { id: roomId },
+      include: { features: true },
+    });
+    if (!room) throw new Error('Sala não encontrada.');
+
+    if (room.capacity < lesson.shift.enrolledStudents) {
+      throw new Error(
+        'A sala ' + room.name + ' tem capacidade para ' + room.capacity +
+          ' alunos, mas o turno tem ' + lesson.shift.enrolledStudents + '.',
+      );
+    }
+
+    const configuredFeatures = parseStringArray(lesson.requiredFeatures);
+    const requiredFeatures = configuredFeatures.length > 0
+      ? configuredFeatures
+      : lesson.shift.requiredFeatures.map((feature) => feature.name);
+    const availableFeatures = new Set(
+      room.features.map((feature) => feature.name.trim().toLocaleLowerCase()),
+    );
+    const missingFeatures = requiredFeatures.filter(
+      (feature) => !availableFeatures.has(feature.trim().toLocaleLowerCase()),
+    );
+    if (missingFeatures.length > 0) {
+      throw new Error(
+        'A sala não possui as características obrigatórias: ' + missingFeatures.join(', ') + '.',
+      );
+    }
+
+    const configuredTypes = parseStringArray(lesson.requiredRoomTypes);
+    const requiredTypes = configuredTypes.length > 0
+      ? configuredTypes
+      : lesson.shift.roomTypeReq ? [lesson.shift.roomTypeReq] : [];
+    const isRequirementUnmapped = Boolean(
+      lesson.roomRequest?.trim() &&
+      requiredTypes.length === 0 &&
+      requiredFeatures.length === 0,
+    );
+    if (isRequirementUnmapped && lesson.roomId !== roomId) {
+      throw new Error(
+        'O pedido de sala "' + lesson.roomRequest +
+          '" ainda não está mapeado. Revê o requisito antes de escolher uma sala diferente.',
+      );
+    }
+
+    const overlappingLesson = await prisma.lesson.findFirst({
+      where: {
+        scheduleId: lesson.scheduleId,
+        id: { not: lesson.id },
+        roomId,
+        startTime: { lt: lesson.endTime },
+        endTime: { gt: lesson.startTime },
+      },
+      select: { id: true },
+    });
+    if (overlappingLesson) {
+      throw new Error('A sala já está ocupada por outra aula neste intervalo.');
+    }
   }
+
   await prisma.lesson.update({
     where: { id: lessonId },
     data: { roomId: roomId || null },
