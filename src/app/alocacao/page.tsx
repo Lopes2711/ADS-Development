@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
 import { RoomAssigner } from '@/components/RoomAssigner';
+import { RoomOptimizationButton } from '@/components/RoomOptimizationButton';
 
 // @next-codemod-ignore
 export const instant = false;
@@ -106,7 +107,10 @@ export default async function AlocacaoPage() {
           </p>
           <p className="text-xs text-slate-400 mt-1">Horário avaliado: {mainSchedule.name}</p>
         </div>
-        <Link href="/" className="text-sm text-blue-600 hover:underline">&larr; Voltar ao Início</Link>
+        <div className="flex flex-col items-end gap-2">
+          <RoomOptimizationButton />
+          <Link href="/" className="text-sm text-blue-600 hover:underline">&larr; Voltar ao Início</Link>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
