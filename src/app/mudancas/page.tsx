@@ -152,6 +152,29 @@ export default async function MudancasPage() {
         ) : (
           <div className="space-y-4">
             {scenarios.map((scenario) => {
+              const repairableRules = new Set([
+                'PROFESSOR_OVERLAP',
+                'CLASS_OVERLAP',
+                'SHIFT_OVERLAP',
+                'ROOM_OVERLAP',
+              ]);
+              const repairTargets = new Map<string, string>();
+              if (scenario.scenarioType === 'CHANGE_PROFESSOR') {
+                for (const violation of scenario.violations) {
+                  if (!violation.ruleCode || !repairableRules.has(violation.ruleCode)) continue;
+                  repairTargets.set(
+                    violation.lesson.id,
+                    violation.lesson.shift.course.acronym + ' (' + violation.lesson.shift.name + ')',
+                  );
+                  if (violation.relatedLesson) {
+                    repairTargets.set(
+                      violation.relatedLesson.id,
+                      violation.relatedLesson.shift.course.acronym + ' (' + violation.relatedLesson.shift.name + ')',
+                    );
+                  }
+                }
+              }
+
               const counts = violationCounts.get(scenario.id) ?? { errors: 0, warnings: 0 };
               const errorDelta = counts.errors - baselineCounts.errors;
               const warningDelta = counts.warnings - baselineCounts.warnings;
@@ -198,6 +221,26 @@ export default async function MudancasPage() {
                           scheduleId={scenario.id}
                           shiftId={target.id}
                           shiftName={target.name}
+                        />
+                      ))}
+                      <RoomOptimizationButton scheduleId={scenario.id} />
+                    </div>
+                  )}
+                  {scenario.scenarioType === 'CHANGE_PROFESSOR' && repairTargets.size > 0 && (
+                    <div className="border-t border-slate-100 pt-3 space-y-3">
+                      <div>
+                        <p className="text-xs font-semibold text-slate-700">Resolver sobreposições</p>
+                        <p className="text-xs text-slate-500 mt-1">
+                          Escolhe uma das aulas envolvidas. O solver procura deslocá-la o mínimo possível
+                          no próprio dia, sem alterar a hora das restantes aulas.
+                        </p>
+                      </div>
+                      {[...repairTargets.entries()].map(([lessonId, label]) => (
+                        <ScenarioRepairButton
+                          key={lessonId}
+                          scheduleId={scenario.id}
+                          lessonId={lessonId}
+                          shiftName={label}
                         />
                       ))}
                       <RoomOptimizationButton scheduleId={scenario.id} />
