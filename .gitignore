@@ -20,6 +20,9 @@
 # production
 /build
 
+# Local source CSVs (do not commit university timetable data)
+/data/raw/*.csv
+
 # SQLite / Prisma
 *.db
 *.db-journal
