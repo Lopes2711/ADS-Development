@@ -1,4 +1,12 @@
-from app.main import LessonInput, RoomInput, RoomSolveRequest, solve_room_allocations
+from app.main import (
+    LessonInput,
+    RoomInput,
+    RoomSolveRequest,
+    TimedLessonInput,
+    ShiftTimeSolveRequest,
+    solve_room_allocations,
+    solve_shift_time,
+)
 
 
 def test_overlapping_lessons_are_not_assigned_to_the_same_room():
@@ -187,3 +195,158 @@ def test_existing_room_with_wrong_type_can_be_reassigned():
 
     assert result.assigned_count == 1
     assert result.assignments[0].room_id == "room-b"
+
+
+def test_shift_time_solver_chooses_smallest_valid_common_displacement():
+    request = ShiftTimeSolveRequest(
+        movable_lessons=[
+            TimedLessonInput(
+                id="split-b-monday",
+                date_key="2026-12-07",
+                start_time=1799053200000,  # 09:00 UTC
+                end_time=1799060400000,    # 11:00 UTC
+                shift_id="shift-b",
+                professor_id="prof-a",
+            ),
+            TimedLessonInput(
+                id="split-b-tuesday",
+                date_key="2026-12-08",
+                start_time=1799139600000,  # 09:00 UTC
+                end_time=1799146800000,    # 11:00 UTC
+                shift_id="shift-b",
+                professor_id="prof-a",
+            ),
+        ],
+        fixed_lessons=[
+            TimedLessonInput(
+                id="split-a-monday",
+                date_key="2026-12-07",
+                start_time=1799053200000,  # 09:00 UTC
+                end_time=1799060400000,    # 11:00 UTC
+                shift_id="shift-a",
+                professor_id="prof-a",
+            ),
+            TimedLessonInput(
+                id="split-a-tuesday",
+                date_key="2026-12-08",
+                start_time=1799139600000,  # 09:00 UTC
+                end_time=1799146800000,    # 11:00 UTC
+                shift_id="shift-a",
+                professor_id="prof-a",
+            ),
+        ],
+        min_delta_minutes=-120,
+        max_delta_minutes=240,
+        step_minutes=15,
+        day_start_minute=480,
+        day_end_minute=1320,
+    )
+
+    result = solve_shift_time(request)
+
+    assert result.status == "OPTIMAL"
+    assert result.delta_minutes == 120
+    assert len(result.assignments) == 2
+    assert all(item["start_time"] % 86_400_000 == 11 * 3_600_000 for item in result.assignments)
+
+
+def test_shift_time_solver_checks_all_occurrences_using_the_same_offset():
+    request = ShiftTimeSolveRequest(
+        movable_lessons=[
+            TimedLessonInput(
+                id="monday",
+                date_key="2026-12-07",
+                start_time=1799053200000,
+                end_time=1799060400000,
+                shift_id="target",
+                professor_id="prof-a",
+            ),
+            TimedLessonInput(
+                id="tuesday",
+                date_key="2026-12-08",
+                start_time=1799139600000,
+                end_time=1799146800000,
+                shift_id="target",
+                professor_id="prof-a",
+            ),
+        ],
+        fixed_lessons=[
+            TimedLessonInput(
+                id="fixed-tuesday",
+                date_key="2026-12-08",
+                start_time=1799143200000,  # 10:00
+                end_time=1799146800000,    # 11:00
+                shift_id="other",
+                professor_id="prof-a",
+            ),
+        ],
+        min_delta_minutes=0,
+        max_delta_minutes=240,
+        step_minutes=15,
+    )
+
+    result = solve_shift_time(request)
+
+    assert result.status == "OPTIMAL"
+    assert result.delta_minutes == 120
+    assert {item["lesson_id"] for item in result.assignments} == {"monday", "tuesday"}
+
+
+def test_shift_time_solver_returns_infeasible_when_no_common_slot_exists():
+    request = ShiftTimeSolveRequest(
+        movable_lessons=[
+            TimedLessonInput(
+                id="target",
+                date_key="2026-12-07",
+                start_time=1799053200000,
+                end_time=1799060400000,
+                shift_id="target",
+                professor_id="prof-a",
+            )
+        ],
+        fixed_lessons=[
+            TimedLessonInput(
+                id="fixed",
+                date_key="2026-12-07",
+                start_time=1799053200000,
+                end_time=1799060400000,
+                shift_id="fixed",
+                professor_id="prof-a",
+            )
+        ],
+        min_delta_minutes=0,
+        max_delta_minutes=0,
+        step_minutes=15,
+    )
+
+    result = solve_shift_time(request)
+
+    assert result.status == "INFEASIBLE"
+    assert result.delta_minutes is None
+    assert result.assignments == []
+
+
+def test_shift_time_solver_respects_daily_boundaries():
+    request = ShiftTimeSolveRequest(
+        movable_lessons=[
+            TimedLessonInput(
+                id="target",
+                date_key="2026-12-07",
+                start_time=1799082000000,  # 17:00 UTC
+                end_time=1799089200000,    # 19:00 UTC
+                shift_id="target",
+                professor_id=None,
+            )
+        ],
+        fixed_lessons=[],
+        min_delta_minutes=0,
+        max_delta_minutes=240,
+        step_minutes=15,
+        day_start_minute=480,
+        day_end_minute=1320,
+    )
+
+    result = solve_shift_time(request)
+
+    assert result.status == "OPTIMAL"
+    assert result.delta_minutes == 0
