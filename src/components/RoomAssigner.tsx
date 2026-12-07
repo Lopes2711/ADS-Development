@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useTransition } from 'react';
+import { useState, useTransition } from 'react';
 import { allocateRoomAction } from '@/app/actions/rooms';
 
 interface CandidateRoom {
@@ -31,10 +31,6 @@ export function RoomAssigner({
   const [isPending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<string | null>(null);
   const [isError, setIsError] = useState(false);
-
-  useEffect(() => {
-    setSelectedRoomId(currentRoomId ?? '');
-  }, [currentRoomId]);
 
   const currentRoom = candidateRooms.find((room) => room.id === currentRoomId);
   const availableRooms = candidateRooms.filter((room) =>
