@@ -8,8 +8,9 @@ Aplicação web para gerir horários académicos, validar regras, sugerir/alocar
 - Modelo relacional em Prisma/SQLite para unidades curriculares, turnos, aulas, docentes, salas, características, regras, horários e violações.
 - Ativação/desativação de regras.
 - Deteção de blocos consecutivos que excedem a duração configurada.
-- Deteção de sobreposições de docentes, turnos e salas.
-- Validação de capacidade, tipo de sala e salas por atribuir.
+- Deteção de sobreposições de docentes, turnos, salas e coortes/turmas de estudantes.
+- Validação de capacidade, tipo de sala, características obrigatórias e salas por atribuir.
+- Pedidos de sala que não sejam reconhecidos ficam assinalados para revisão; o solver não inventa uma categoria.
 - Violações associadas ao horário em que foram detetadas.
 
 ### Requisito 4 — Alocação de salas
@@ -23,9 +24,12 @@ O otimizador de salas **não altera a hora das aulas** nesta fase. Trabalha sobr
 - Criação de cenários independentes para desdobramento de turnos e alteração de docente.
 - Cada cenário é uma cópia do horário oficial e mantém as suas próprias aulas e violações.
 - O horário oficial não é alterado durante a simulação.
-- A página de mudanças apresenta as violações detetadas em cada cenário.
+- A página de mudanças apresenta as violações e a diferença face ao horário oficial.
+- No desdobramento, o solver procura um deslocamento temporal comum para todas as ocorrências do grupo B, minimizando a perturbação e evitando conflitos de docente, sala, turno e coorte.
+- Na mudança de docente, é possível selecionar uma aula envolvida numa sobreposição e procurar o menor deslocamento temporal viável.
+- Depois da reparação temporal, a aplicação tenta otimizar as salas do cenário.
 
-O desdobramento cria inicialmente os dois grupos no mesmo intervalo temporal, para tornar visíveis os conflitos que ainda precisam de ser resolvidos. A otimização automática de novos períodos e a comparação quantitativa da qualidade antes/depois são trabalho por concluir.
+O solver temporal mantém a aula no mesmo dia, preserva a duração, testa intervalos de 15 minutos entre as 08:00 e as 22:00 e minimiza o desfasamento em relação ao horário original. A alteração continua a ser uma simulação até ser aplicada por uma ação futura de aprovação.
 
 ---
 
@@ -110,9 +114,11 @@ O importador:
 - Cria o horário "Horário de Exemplo (CSV — 2022)" como horário principal e reavalia as regras.
 - Pode ser executado novamente sem apagar outros horários ou entidades não relacionadas.
 
-A fonte contém 26.019 linhas: 26.003 têm data e intervalo válido; 16 linhas sem data são ignoradas. O catálogo contém 131 salas. Quando uma sala usada no horário não aparece no catálogo (por exemplo, 0S08), é criada uma entrada de referência com a informação disponível no horário. O ficheiro de horários não contém os docentes, por isso os docentes ficam por atribuir; não são inventadas associações.
+A fonte contém 26.019 linhas: 26.003 têm data e intervalo válido; 16 linhas sem data são ignoradas. O catálogo contém 131 salas. Quando uma sala usada no horário não aparece no catálogo (por exemplo, 0S08), é criada uma entrada de referência com a informação disponível no horário. O ficheiro de horários não contém os docentes, por isso os docentes ficam por atribuir; não são inventadas associações. Na página **Mudanças Ad-hoc**, podes criar os registos de docentes e associá-los às ocorrências ainda sem docente de cada turno. A alteração pontual de docente continua a ser simulada num cenário separado.
 
 Os CSVs não devem ser adicionados ao Git. A pasta `data/raw` deve permanecer local.
+
+Resumo observado nos ficheiros de exemplo: 26.019 linhas no horário (26.003 com data válida e 16 sem data), 759 unidades curriculares, 1.727 combinações UC/turno, 131 salas no catálogo e uma sala usada no horário (`0S08`) ausente do catálogo, criada como referência. Há 1.255 ocorrências marcadas como "Não necessita de sala" (30 têm uma sala indicada na origem) e 1.013 ocorrências que necessitam de sala mas não têm uma atribuída.
 
 ## Iniciar o serviço CP-SAT
 
@@ -153,6 +159,8 @@ ROOM_SOLVER_URL="http://127.0.0.1:8000"
 A API disponibiliza:
 - Estado do serviço: http://127.0.0.1:8000/health
 - Documentação interativa: http://127.0.0.1:8000/docs
+- `POST /solve/rooms`: atribuição global de salas
+- `POST /solve/shift-time`: deslocamento temporal mínimo de uma ou mais aulas relacionadas
 
 É necessário reiniciar o servidor Next.js depois de alterar variáveis de ambiente.
 
@@ -238,7 +246,9 @@ A aplicação já dispõe de validação de regras por horário, sugestões loca
 Próximas etapas:
 - Associação manual/importação de docentes, porque a fonte CSV atual não inclui essa informação.
 - Gestão de slots/períodos disponíveis e otimização das horas das aulas.
-- Possibilidade de corrigir conflitos dentro de cada cenário (por exemplo, atribuir um novo período ou docente).
-- Comparação da qualidade do horário base com cada cenário e estratégia de perturbação mínima.
+- Aprovação/publicação de um cenário após revisão.
+- Introdução de janelas de disponibilidade e preferências dos docentes.
+- Otimização temporal de conjuntos mais gerais de aulas e escolha de dias alternativos, não apenas deslocamentos dentro do mesmo dia.
+- Importação de associações de docentes a partir de uma fonte de dados própria, quando existir.
 - Paginação e otimização das páginas para conjuntos de dados extensos.
 
