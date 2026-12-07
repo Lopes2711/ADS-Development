@@ -87,6 +87,33 @@ Abrir http://localhost:3000.
 
 A base de dados SQLite é local. Não é necessário configurar um serviço de base de dados externo.
 
+## Importar os CSVs de exemplo
+
+O repositório não contém os ficheiros CSV de origem. Guarda localmente os dois ficheiros facultados no enunciado em `data/raw` com estes nomes:
+
+```text
+data/raw/HorarioDeExemplo.csv
+data/raw/ClassroomsCatalog.csv
+```
+
+Depois, a partir da raiz do projeto:
+
+```bash
+npm run import:timetable -- --timetable "./data/raw/HorarioDeExemplo.csv" --rooms "./data/raw/ClassroomsCatalog.csv"
+```
+
+O importador:
+- Lê CSV separado por ponto e vírgula, incluindo campos entre aspas e identificadores de salas preservados como texto.
+- Importa as unidades curriculares, turnos, turmas, salas, capacidades e características.
+- Guarda os requisitos de sala por aula, porque podem variar dentro do mesmo turno.
+- Distingue as aulas que necessitam de sala das que dizem explicitamente "Não necessita de sala".
+- Cria o horário "Horário de Exemplo (CSV — 2022)" como horário principal e reavalia as regras.
+- Pode ser executado novamente sem apagar outros horários ou entidades não relacionadas.
+
+A fonte contém 26.019 linhas: 26.003 têm data e intervalo válido; 16 linhas sem data são ignoradas. O catálogo contém 131 salas. Quando uma sala usada no horário não aparece no catálogo (por exemplo, 0S08), é criada uma entrada de referência com a informação disponível no horário. O ficheiro de horários não contém os docentes, por isso os docentes ficam por atribuir; não são inventadas associações.
+
+Os CSVs não devem ser adicionados ao Git. A pasta `data/raw` deve permanecer local.
+
 ## Iniciar o serviço CP-SAT
 
 O botão **Otimizar alocação global** na página de alocação precisa de um serviço Python ativo.
@@ -198,6 +225,8 @@ ADS-Development/
 | `npm run build` | Cria a versão de produção |
 | `npm run start` | Inicia a versão de produção |
 | `npm run lint` | Executa o ESLint |
+| `npm run import:timetable -- --timetable <ficheiro> --rooms <ficheiro>` | Importa o horário e o catálogo de salas |
+| `npm run test:csv` | Testa o parser CSV |
 | `npx prisma studio` | Abre uma interface para consultar a BD |
 | `npx prisma migrate dev` | Aplica migrações em desenvolvimento |
 | `npx prisma generate` | Gera o Prisma Client |
@@ -207,7 +236,7 @@ ADS-Development/
 A aplicação já dispõe de validação de regras por horário, sugestões locais de salas, um primeiro otimizador global de salas CP-SAT e cenários independentes para alterações ad-hoc.
 
 Próximas etapas:
-- Importação e normalização dos ficheiros reais de horários e salas.
+- Associação manual/importação de docentes, porque a fonte CSV atual não inclui essa informação.
 - Gestão de slots/períodos disponíveis e otimização das horas das aulas.
 - Possibilidade de corrigir conflitos dentro de cada cenário (por exemplo, atribuir um novo período ou docente).
 - Comparação da qualidade do horário base com cada cenário e estratégia de perturbação mínima.
