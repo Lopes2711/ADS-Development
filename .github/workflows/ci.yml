@@ -38,3 +38,24 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  solver-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: solver/requirements.txt
+
+      - name: Install solver dependencies
+        working-directory: solver
+        run: python -m pip install -r requirements.txt
+
+      - name: Test CP-SAT solver
+        working-directory: solver
+        run: python -m pytest -q tests
