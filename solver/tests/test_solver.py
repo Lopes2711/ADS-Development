@@ -203,16 +203,16 @@ def test_shift_time_solver_chooses_smallest_valid_common_displacement():
             TimedLessonInput(
                 id="split-b-monday",
                 date_key="2026-12-07",
-                start_time=1799053200000,  # 09:00 UTC
-                end_time=1799060400000,    # 11:00 UTC
+                start_time=1796634000000,  # 09:00 UTC
+                end_time=1796641200000,    # 11:00 UTC
                 shift_id="shift-b",
                 professor_id="prof-a",
             ),
             TimedLessonInput(
                 id="split-b-tuesday",
                 date_key="2026-12-08",
-                start_time=1799139600000,  # 09:00 UTC
-                end_time=1799146800000,    # 11:00 UTC
+                start_time=1796720400000,  # 09:00 UTC
+                end_time=1796727600000,    # 11:00 UTC
                 shift_id="shift-b",
                 professor_id="prof-a",
             ),
@@ -221,16 +221,16 @@ def test_shift_time_solver_chooses_smallest_valid_common_displacement():
             TimedLessonInput(
                 id="split-a-monday",
                 date_key="2026-12-07",
-                start_time=1799053200000,  # 09:00 UTC
-                end_time=1799060400000,    # 11:00 UTC
+                start_time=1796634000000,  # 09:00 UTC
+                end_time=1796641200000,    # 11:00 UTC
                 shift_id="shift-a",
                 professor_id="prof-a",
             ),
             TimedLessonInput(
                 id="split-a-tuesday",
                 date_key="2026-12-08",
-                start_time=1799139600000,  # 09:00 UTC
-                end_time=1799146800000,    # 11:00 UTC
+                start_time=1796720400000,  # 09:00 UTC
+                end_time=1796727600000,    # 11:00 UTC
                 shift_id="shift-a",
                 professor_id="prof-a",
             ),
@@ -256,16 +256,16 @@ def test_shift_time_solver_checks_all_occurrences_using_the_same_offset():
             TimedLessonInput(
                 id="monday",
                 date_key="2026-12-07",
-                start_time=1799053200000,
-                end_time=1799060400000,
+                start_time=1796634000000,
+                end_time=1796641200000,
                 shift_id="target",
                 professor_id="prof-a",
             ),
             TimedLessonInput(
                 id="tuesday",
                 date_key="2026-12-08",
-                start_time=1799139600000,
-                end_time=1799146800000,
+                start_time=1796720400000,
+                end_time=1796727600000,
                 shift_id="target",
                 professor_id="prof-a",
             ),
@@ -274,8 +274,8 @@ def test_shift_time_solver_checks_all_occurrences_using_the_same_offset():
             TimedLessonInput(
                 id="fixed-tuesday",
                 date_key="2026-12-08",
-                start_time=1799143200000,  # 10:00
-                end_time=1799146800000,    # 11:00
+                start_time=1796724000000,  # 10:00
+                end_time=1796727600000,    # 11:00
                 shift_id="other",
                 professor_id="prof-a",
             ),
@@ -298,8 +298,8 @@ def test_shift_time_solver_returns_infeasible_when_no_common_slot_exists():
             TimedLessonInput(
                 id="target",
                 date_key="2026-12-07",
-                start_time=1799053200000,
-                end_time=1799060400000,
+                start_time=1796634000000,
+                end_time=1796641200000,
                 shift_id="target",
                 professor_id="prof-a",
             )
@@ -308,8 +308,8 @@ def test_shift_time_solver_returns_infeasible_when_no_common_slot_exists():
             TimedLessonInput(
                 id="fixed",
                 date_key="2026-12-07",
-                start_time=1799053200000,
-                end_time=1799060400000,
+                start_time=1796634000000,
+                end_time=1796641200000,
                 shift_id="fixed",
                 professor_id="prof-a",
             )
@@ -326,20 +326,20 @@ def test_shift_time_solver_returns_infeasible_when_no_common_slot_exists():
     assert result.assignments == []
 
 
-def test_shift_time_solver_respects_daily_boundaries():
+def test_shift_time_solver_rejects_slots_outside_daily_boundaries():
     request = ShiftTimeSolveRequest(
         movable_lessons=[
             TimedLessonInput(
                 id="target",
                 date_key="2026-12-07",
-                start_time=1799082000000,  # 17:00 UTC
-                end_time=1799089200000,    # 19:00 UTC
+                start_time=1796662800000,  # 17:00 UTC
+                end_time=1796670000000,    # 19:00 UTC
                 shift_id="target",
                 professor_id=None,
             )
         ],
         fixed_lessons=[],
-        min_delta_minutes=0,
+        min_delta_minutes=240,
         max_delta_minutes=240,
         step_minutes=15,
         day_start_minute=480,
@@ -348,5 +348,5 @@ def test_shift_time_solver_respects_daily_boundaries():
 
     result = solve_shift_time(request)
 
-    assert result.status == "OPTIMAL"
-    assert result.delta_minutes == 0
+    assert result.status == "INFEASIBLE"
+    assert result.delta_minutes is None
