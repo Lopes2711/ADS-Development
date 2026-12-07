@@ -1,6 +1,6 @@
 Curso;Unidade de execução;Turno;Turma;Inscritos no turno;Dia da Semana;Início;Fim;Dia;Características da sala pedida para a aula;Sala da aula;Lotação;Características reais da sala
 MEI, MDS;Engenharia de Software;12345TP01;MEI1;20;Segunda-feira;09:00;11:00;07/12/2026;Laboratório de Informática;LAB-A;30;Laboratório de Informática,BYOD
-MEI, MDS;Engenharia de Software;12345TP01;MEI1;20;Segunda-feira;11:00;13:00;07/12/2026;Laboratório de Informática;LAB-A;30;Laboratório de Informática,BYOD
+MEI, MDS;Engenharia de Software;12345TP02;MEI1;20;Segunda-feira;11:00;13:00;07/12/2026;Laboratório de Informática;LAB-A;30;Laboratório de Informática,BYOD
 MEI;Bases de Dados;12346TP01;MEI2;15;Terça-feira;10:00;12:00;08/12/2026;Lab ISTA;0S08;18;Laboratório de Informática,BYOD
 MEI;Projeto;12347TP01;MEI3;10;Terça-feira;14:00;15:00;08/12/2026;Não necessita de sala;LAB-A;30;Laboratório de Informática,BYOD
 MEI;Sistemas Operativos;12348TP01;MEI4;25;Quarta-feira;14:00;16:00;09/12/2026;Lab ISTA;;; 
