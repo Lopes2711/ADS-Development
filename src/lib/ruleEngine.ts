@@ -24,30 +24,11 @@ interface ViolationDraft {
   shiftName: string;
 }
 
-export interface EvaluationResult {
-  scheduleId: string;
-  scheduleName: string;
-  totalLessons: number;
-  totalViolations: number;
-  errorsCount: number;
-  warningsCount: number;
-  violations: {
-    lessonId: string;
-    relatedLessonId?: string;
-    courseAcronym: string;
-    shiftName: string;
-    ruleCode: string;
-    description: string;
-    severity: Severity;
-  }[];
-}
-
 interface EvaluationSummary {
   totalLessons: number;
   totalViolations: number;
   errorsCount: number;
   warningsCount: number;
-  violations: EvaluationResult['violations'];
 }
 
 /**
@@ -76,7 +57,6 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
     totalViolations: 0,
     errorsCount: 0,
     warningsCount: 0,
-    violations: [],
   };
 
   for (const schedule of schedules) {
@@ -411,17 +391,6 @@ export async function evaluateScheduleRules(scheduleId?: string): Promise<Evalua
     summary.totalViolations += drafts.length;
     summary.errorsCount += errors;
     summary.warningsCount += warnings;
-    summary.violations.push(
-      ...drafts.map((violation) => ({
-        lessonId: violation.lessonId,
-        relatedLessonId: violation.relatedLessonId,
-        courseAcronym: violation.courseAcronym,
-        shiftName: violation.shiftName,
-        ruleCode: violation.ruleCode,
-        description: violation.description,
-        severity: violation.severity,
-      })),
-    );
   }
 
   return summary;
