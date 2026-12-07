@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
 import { RuleToggle } from '@/components/RuleToggle';
+import { RuleParameterEditor } from '@/components/RuleParameterEditor';
 
 // @next-codemod-ignore
 export const instant = false;
@@ -83,6 +84,28 @@ export default async function RegrasPage({ searchParams }: RegrasPageProps) {
               </div>
               <h3 className="font-semibold text-slate-900 text-sm">{rule.name}</h3>
               <p className="text-xs text-slate-600 leading-relaxed">{rule.description}</p>
+              {rule.code === 'MAX_3H_CONSECUTIVAS' && (
+                <RuleParameterEditor
+                  ruleId={rule.id}
+                  initialMinutes={(() => {
+                    try {
+                      const parsed: unknown = JSON.parse(rule.parameters ?? '{}');
+                      if (
+                        typeof parsed === 'object' &&
+                        parsed !== null &&
+                        'maxDurationMinutes' in parsed &&
+                        typeof parsed.maxDurationMinutes === 'number' &&
+                        Number.isFinite(parsed.maxDurationMinutes)
+                      ) {
+                        return parsed.maxDurationMinutes;
+                      }
+                    } catch {
+                      // O valor inicial usado pelo motor de regras é 180 minutos.
+                    }
+                    return 180;
+                  })()}
+                />
+              )}
               <div className="flex items-center justify-between pt-2 border-t border-slate-100">
                 <span className="text-xs text-slate-500">Severidade: {rule.severity}</span>
                 <RuleToggle ruleId={rule.id} isActive={rule.isActive} />
