@@ -127,7 +127,7 @@ export function RoomAssigner({
         })}
       </div>
       {candidateRooms.length === 0 && (
-        <p className="text-xs text-slate-500">Não existem salas registadas.</p>
+        <p className="text-xs text-slate-500">Não existem salas candidatas compatíveis para esta aula.</p>
       )}
     </div>
   );
