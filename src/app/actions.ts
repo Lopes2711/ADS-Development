@@ -297,7 +297,13 @@ export async function optimizeRoomAllocationAction(): Promise<{
   ]);
 
   if (lessons.length === 0) {
-    return { status: 'EMPTY', assignedCount: 0, unassignedCount: 0, changedCount: 0 };
+    return {
+      status: 'EMPTY',
+      assignedCount: 0,
+      unassignedCount: 0,
+      notRequiredCount: 0,
+      changedCount: 0,
+    };
   }
 
   const payload = {
