@@ -284,7 +284,7 @@ export async function optimizeRoomAllocationAction(scheduleId?: string): Promise
     : await prisma.schedule.findFirst({
         where: {
           id: scheduleId,
-          parentScheduleId: schedule.id,
+          parentScheduleId: mainSchedule.id,
           isMain: false,
         },
       });
