@@ -2,7 +2,7 @@ import { prisma } from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 
 /** Revalida as páginas que apresentam informação sobre horários e violações. */
-function refreshSchedulePages() {
+export function refreshSchedulePages() {
   revalidatePath('/');
   revalidatePath('/horarios');
   revalidatePath('/regras');
@@ -11,7 +11,7 @@ function refreshSchedulePages() {
   revalidatePath('/importar');
 }
 
-async function getMainSchedule() {
+export async function getMainSchedule() {
   const schedule = await prisma.schedule.findFirst({
     where: { isMain: true },
     orderBy: { createdAt: 'asc' },
