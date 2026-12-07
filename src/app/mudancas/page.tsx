@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { AdHocSimulator } from '@/components/AdHocSimulator';
 import { ScenarioRepairButton } from '@/components/ScenarioRepairButton';
 import { RoomOptimizationButton } from '@/components/RoomOptimizationButton';
+import { ProfessorManager } from '@/components/ProfessorManager';
 
 // @next-codemod-ignore
 export const instant = false;
@@ -26,11 +27,16 @@ export default async function MudancasPage() {
   const [shifts, professors, scenarios, violationGroups] = await Promise.all([
     prisma.shift.findMany({
       where: { lessons: { some: { scheduleId: mainSchedule.id } } },
-      include: { course: true },
+      include: {
+        course: true,
+        lessons: {
+          where: { scheduleId: mainSchedule.id },
+          select: { professorId: true },
+        },
+      },
       orderBy: [{ enrolledStudents: 'desc' }, { name: 'asc' }],
     }),
     prisma.professor.findMany({
-      where: { lessons: { some: { scheduleId: mainSchedule.id } } },
       select: { id: true, name: true, email: true },
       orderBy: { name: 'asc' },
     }),
@@ -108,6 +114,18 @@ export default async function MudancasPage() {
     email: professor.email,
   }));
 
+  const professorManagerShifts = shifts
+    .map((shift) => {
+      const unassignedLessons = shift.lessons.filter((lesson) => lesson.professorId === null).length;
+      return {
+        id: shift.id,
+        label: shift.course.acronym + ' — ' + shift.name,
+        totalLessons: shift.lessons.length,
+        unassignedLessons,
+      };
+    })
+    .filter((shift) => shift.unassignedLessons > 0);
+
   return (
     <div className="space-y-8">
       <div className="flex items-center justify-between">
@@ -134,6 +152,14 @@ export default async function MudancasPage() {
             importar ou associar docentes às aulas primeiro.
           </p>
         )}
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold text-slate-900">Preparar dados de docentes</h2>
+        <ProfessorManager
+          initialProfessors={simulatorProfessors}
+          shifts={professorManagerShifts}
+        />
       </section>
 
       <section id="cenarios" className="space-y-3 scroll-mt-6">
