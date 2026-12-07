@@ -10,6 +10,7 @@ export default async function RegrasPage() {
     prisma.rule.findMany({ orderBy: { code: 'asc' } }),
     prisma.violation.findMany({
       include: {
+        schedule: true,
         lesson: {
           include: {
             shift: { include: { course: true } },
@@ -85,6 +86,7 @@ export default async function RegrasPage() {
                     <span className="text-xs font-mono text-slate-400">[{violation.ruleCode}]</span>
                   )}
                 </div>
+                <p className="text-xs text-slate-500">Horário: {violation.schedule.name}</p>
                 <p className="text-sm text-slate-700">{violation.description}</p>
                 {violation.relatedLesson && (
                   <p className="text-xs text-slate-500">
