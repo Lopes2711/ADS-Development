@@ -12,8 +12,6 @@ interface CandidateRoom {
   isCapacitySufficient: boolean;
   isTypeMatch: boolean;
   hasRequiredFeatures: boolean;
-  missingFeatures: string[];
-  score: number;
 }
 
 interface RoomAssignerProps {
@@ -87,7 +85,7 @@ export function RoomAssigner({
           )}
           {availableRooms.map((room) => (
             <option key={room.id} value={room.id}>
-              {room.name} · {room.capacity} lugares · {room.type}
+              {room.name} · {room.capacity} lugares · {room.type}{room.isTypeMatch ? '' : ' · tipo diferente'}
             </option>
           ))}
         </select>
