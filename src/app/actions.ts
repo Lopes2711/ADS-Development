@@ -708,7 +708,17 @@ async function optimizeScenarioTimeActionInternal(
   }
 
   let targetShiftParentId: string | null = null;
-  let movableLessons;
+  let movableLessons: Prisma.LessonGetPayload<{
+    include: {
+      shift: {
+        select: {
+          id: true;
+          className: true;
+          parentShiftId: true;
+        };
+      };
+    };
+  }>[];
 
   if (target.splitShiftId) {
     const targetShift = await prisma.shift.findFirst({
@@ -764,7 +774,7 @@ async function optimizeScenarioTimeActionInternal(
     movableLessons = [targetLesson];
   }
   if (movableLessons.length === 0) {
-    throw new Error('O grupo B não contém aulas que possam ser deslocadas.');
+    throw new Error('Não existem aulas que possam ser deslocadas neste cenário.');
   }
 
   const targetIds = movableLessons.map((lesson) => lesson.id);
