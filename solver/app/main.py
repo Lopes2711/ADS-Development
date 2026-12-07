@@ -117,9 +117,20 @@ def solve_room_allocations(request: RoomSolveRequest) -> RoomSolveResponse:
                 and required_features.issubset({_normalise(name) for name in room.features})
             ]
 
+            current_room_matches_type = (
+                not lesson.required_room_types
+                or any(
+                    _normalise(current_room.type) == _normalise(required_type)
+                    for required_type in lesson.required_room_types
+                )
+                if current_room
+                else False
+            )
+
             if (
                 current_room
                 and current_room in eligible_rooms
+                and current_room_matches_type
                 and lesson.id not in conflicting_existing_room_lessons
             ):
                 # Keep valid existing assignments fixed unless they are part of
