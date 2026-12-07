@@ -35,14 +35,6 @@ export default async function HomePage() {
       <PageHeader
         title="Resumo"
         description="Acompanha o horário, identifica problemas e gere alterações sem modificar o horário oficial."
-        action={
-          <Link
-            href="/importar"
-            className="inline-flex items-center rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-          >
-            Importar horário
-          </Link>
-        }
       />
 
       {!mainSchedule ? (
